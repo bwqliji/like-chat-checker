@@ -468,8 +468,8 @@ async def main():
         kind=q.data.split(":")[1]; buf=io.StringIO(); w=csv.writer(buf)
         with connect() as c:
             if kind=="like":
-                w.writerow(["check_id","week","day","author","post_status","screenshot_count","participant","rest","liked","commented","missed"])
-                rows=c.execute("""SELECT ch.id,ch.label,d.name,p.author,p.status,
+                w.writerow(["check_id","week","day","author","post_status","admin_confirmed","screenshot_count","participant","rest","liked","commented","missed"])
+                rows=c.execute("""SELECT ch.id,ch.label,d.name,p.author,p.status,CASE WHEN p.status='confirmed' THEN 'да' ELSE 'нет' END,
                 (SELECT COUNT(*) FROM screenshots ss WHERE ss.parent_type='post' AND ss.parent_id=p.id),
                 m.nick,m.rest,r.liked,r.commented,r.missed
                 FROM checks ch LEFT JOIN days d ON d.check_id=ch.id LEFT JOIN posts p ON p.day_id=d.id
