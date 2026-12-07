@@ -199,9 +199,9 @@ async def main():
         if not d.get("post_id"): return await q.answer("Нет активного поста",show_alert=True)
         with connect() as c:
             shots=c.execute("SELECT path FROM screenshots WHERE parent_type='post' AND parent_id=? ORDER BY id",(d["post_id"],)).fetchall()
-            post=c.execute("SELECT day_id FROM posts WHERE id=?",(d["post_id"],)).fetchone()
+            post=c.execute("SELECT day_id,status FROM posts WHERE id=?",(d["post_id"],)).fetchone()
+            if not post: return await q.answer("Пост не найден в базе",show_alert=True)
             roster=c.execute("SELECT nick,rest FROM members WHERE check_id=(SELECT check_id FROM days WHERE id=?)",(post["day_id"],)).fetchall()
-            c.execute("DELETE FROM post_results WHERE post_id=?",(d["post_id"],))
         if not shots:
             await q.answer("Нет скриншотов для проверки",show_alert=True); return
         try:
@@ -217,6 +217,8 @@ async def main():
             await q.message.answer(f"Не удалось выполнить OCR: {exc}. Скриншоты сохранены; проверь установку OCR на хостинге.")
             await q.answer(); return
         with connect() as c:
+            # Replace prior OCR marks only after the new OCR pass succeeded.
+            c.execute("DELETE FROM post_results WHERE post_id=?",(d["post_id"],))
             for r in roster:
                 liked=int(r["nick"] in matched) if not r["rest"] else 0
                 missed=int(not liked and not r["rest"])
@@ -282,7 +284,15 @@ async def main():
     async def review_done(q):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
         pid=int(q.data.split(":")[1])
-        with connect() as c: c.execute("UPDATE posts SET status='reviewed' WHERE id=?",(pid,))
+        with connect() as c:
+            post=c.execute("SELECT p.id,d.check_id,p.status FROM posts p JOIN days d ON d.id=p.day_id WHERE p.id=?",(pid,)).fetchone()
+            if not post or post["status"] not in ("ocr_done","reviewed","confirmed"):
+                return await q.answer("Сначала выполни OCR для этого поста",show_alert=True)
+            expected=c.execute("SELECT COUNT(*) FROM members WHERE check_id=?",(post["check_id"],)).fetchone()[0]
+            actual=c.execute("SELECT COUNT(*) FROM post_results WHERE post_id=?",(pid,)).fetchone()[0]
+            if actual!=expected:
+                return await q.answer(f"Отметки неполные: {actual}/{expected}. Запусти OCR заново.",show_alert=True)
+            c.execute("UPDATE posts SET status='reviewed' WHERE id=?",(pid,))
         await q.message.answer("Ручная проверка поста завершена. Итоговый отчёт будет учитывать исправленные отметки.")
         await q.answer()
 
@@ -291,8 +301,12 @@ async def main():
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
         pid=int(q.data.split(":")[1])
         with connect() as c:
-            row=c.execute("SELECT status FROM posts WHERE id=?",(pid,)).fetchone()
+            row=c.execute("SELECT p.status,d.check_id FROM posts p JOIN days d ON d.id=p.day_id WHERE p.id=?",(pid,)).fetchone()
             if not row or row["status"] not in ("ocr_done","reviewed","confirmed"): return await q.answer("Сначала проверь пост",show_alert=True)
+            expected=c.execute("SELECT COUNT(*) FROM members WHERE check_id=?",(row["check_id"],)).fetchone()[0]
+            actual=c.execute("SELECT COUNT(*) FROM post_results WHERE post_id=?",(pid,)).fetchone()[0]
+            if actual!=expected:
+                return await q.answer(f"Не все участники отмечены ({actual}/{expected}). Запусти OCR заново.",show_alert=True)
             c.execute("UPDATE posts SET status='confirmed' WHERE id=?",(pid,))
         await q.message.answer("Результат поста подтверждён администратором и будет учитываться в отчёте.")
         await q.answer("Подтверждено")
