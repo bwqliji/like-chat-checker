@@ -1,4 +1,4 @@
-import asyncio, logging, os, sqlite3
+import asyncio, csv, io, logging, os, sqlite3, zipfile
 from datetime import datetime
 from pathlib import Path
 from aiogram import Bot, Dispatcher, F
@@ -6,92 +6,246 @@ from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
 from dotenv import load_dotenv
+
 load_dotenv()
-TOKEN=os.getenv('BOT_TOKEN',''); ADMIN_ID=int(os.getenv('ADMIN_ID','0'))
-DB=Path('data/checker.sqlite3'); UP=Path('uploads'); DB.parent.mkdir(parents=True,exist_ok=True); UP.mkdir(exist_ok=True)
+TOKEN=os.getenv("BOT_TOKEN","")
+ADMIN_ID=int(os.getenv("ADMIN_ID","0"))
+DB=Path(os.getenv("DB_PATH","data/checker.sqlite3"))
+FILES=Path(os.getenv("UPLOAD_DIR","uploads"))
+DB.parent.mkdir(parents=True,exist_ok=True); FILES.mkdir(parents=True,exist_ok=True)
 logging.basicConfig(level=logging.INFO)
-class Flow(StatesGroup): author=State(); photos=State()
-def conn(): return sqlite3.connect(DB)
-def init():
- with conn() as c:
-  c.execute('CREATE TABLE IF NOT EXISTS weeks(id INTEGER PRIMARY KEY,label TEXT,status TEXT)')
-  c.execute('CREATE TABLE IF NOT EXISTS days(id INTEGER PRIMARY KEY,week_id INTEGER,name TEXT,status TEXT)')
-  c.execute('CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY,day_id INTEGER,author TEXT,status TEXT)')
-  c.execute('CREATE TABLE IF NOT EXISTS shots(id INTEGER PRIMARY KEY,post_id INTEGER,file_id TEXT,path TEXT,created_at TEXT)')
-def admin(uid): return ADMIN_ID and uid==ADMIN_ID
-def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d)] for t,d in rows])
-def home(): return kb([('➕ Начать неделю','weeknew'),('📋 Последние проверки','history')])
-def days(): return kb([(x,'day:'+x) for x in ['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье']]+[('🏁 Закончить неделю','weekend')])
-def posts(): return kb([('▶️ Сохранить скриншоты поста','postdone'),('➕ Следующий пост','postnext'),('✅ Закончить день','dayend')])
+log=logging.getLogger("matsuo-checker")
+
+class Flow(StatesGroup):
+    like_roster=State(); like_author=State(); like_photos=State()
+    sub_roster=State(); sub_person=State(); sub_photos=State()
+
+def connect():
+    c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; return c
+def init_db():
+    with connect() as c:
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS checks(id INTEGER PRIMARY KEY,kind TEXT,label TEXT,status TEXT,created TEXT);
+        CREATE TABLE IF NOT EXISTS days(id INTEGER PRIMARY KEY,check_id INTEGER,name TEXT,date TEXT,status TEXT);
+        CREATE TABLE IF NOT EXISTS members(id INTEGER PRIMARY KEY,check_id INTEGER,nick TEXT,rest INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY,day_id INTEGER,author TEXT,status TEXT);
+        CREATE TABLE IF NOT EXISTS screenshots(id INTEGER PRIMARY KEY, parent_type TEXT,parent_id INTEGER,file_id TEXT,path TEXT,created TEXT);
+        CREATE TABLE IF NOT EXISTS post_results(id INTEGER PRIMARY KEY,post_id INTEGER,nick TEXT,liked INTEGER DEFAULT 0,commented INTEGER DEFAULT 0,missed INTEGER DEFAULT 0,note TEXT);
+        CREATE TABLE IF NOT EXISTS sub_people(id INTEGER PRIMARY KEY,check_id INTEGER,nick TEXT,source_account TEXT,target_account TEXT,target_private TEXT);
+        CREATE TABLE IF NOT EXISTS sub_results(id INTEGER PRIMARY KEY,person_id INTEGER,account TEXT,found_following TEXT,found_followers TEXT,mutual TEXT,non_mutual TEXT,note TEXT);
+        """)
+def is_admin(uid): return ADMIN_ID != 0 and uid==ADMIN_ID
+def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=a,callback_data=b)] for a,b in rows])
+def home(): return kb([("❤️ Like Chat","like"),("🔁 Chat Subscriptions","subs"),("🗃 Архив проверок","archive")])
+def days_kb(checkid): return kb([(d,"day:"+d) for d in ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"]]+[("🏁 Завершить неделю","finish:"+str(checkid))])
+def post_kb(): return kb([("🔎 Проверить загруженный пост","checkpost"),("➕ Добавить следующий пост","nextpost"),("✅ Завершить день","finishday")])
+def archive_kb(): return kb([("❤️ Архив Like Chat","arch:like"),("🔁 Архив подписок","arch:subs"),("⬅️ Меню","home")])
+async def safe_answer(m,text,**kw):
+    try: await m.answer(text,**kw)
+    except Exception: log.exception("Telegram send error")
+
 async def main():
- if not TOKEN or not ADMIN_ID: raise RuntimeError('Заполни BOT_TOKEN и ADMIN_ID в .env')
- init(); bot=Bot(TOKEN); dp=Dispatcher(storage=MemoryStorage())
- @dp.message(CommandStart())
- async def start(m):
-  if admin(m.from_user.id): await m.answer('Matsuo Like Chat Checker — админ-панель',reply_markup=home())
-  else: await m.answer('Бот доступен только администратору.')
- @dp.message(Command('id'))
- async def uid(m): await m.answer(f'Telegram ID: {m.from_user.id}')
- @dp.callback_query(F.data=='weeknew')
- async def newweek(q,s):
-  if not admin(q.from_user.id): return await q.answer('Нет доступа',show_alert=True)
-  label=datetime.now().strftime('Неделя %d.%m.%Y')
-  with conn() as c: wid=c.execute('INSERT INTO weeks(label,status) VALUES (?,?)',(label,'active')).lastrowid
-  await s.update_data(week=wid,day=None,post=None); await q.message.answer(f'{label} создана. Выбери день:',reply_markup=days()); await q.answer()
- @dp.callback_query(F.data.startswith('day:'))
- async def day(q,s):
-  if not admin(q.from_user.id): return await q.answer('Нет доступа',show_alert=True)
-  d=await s.get_data();
-  if not d.get('week'): return await q.answer('Сначала начни неделю',show_alert=True)
-  name=q.data[4:]
-  with conn() as c: did=c.execute('INSERT INTO days(week_id,name,status) VALUES (?,?,?)',(d['week'],name,'active')).lastrowid
-  await s.update_data(day=did); await s.set_state(Flow.author); await q.message.answer(f'{name}: отправь username автора первого поста.'); await q.answer()
- @dp.message(Flow.author)
- async def author(m,s):
-  if not admin(m.from_user.id): return
-  name=(m.text or '').strip().lstrip('@')
-  if not name: return await m.answer('Пришли username автора текстом.')
-  d=await s.get_data()
-  with conn() as c: pid=c.execute('INSERT INTO posts(day_id,author,status) VALUES (?,?,?)',(d['day'],name,'collecting')).lastrowid
-  await s.update_data(post=pid,count=0); await s.set_state(Flow.photos); await m.answer(f'Пост @{name} добавлен. Присылай скриншоты по одному или альбомом. После загрузки нажми кнопку.',reply_markup=posts())
- @dp.message(Flow.photos,F.photo)
- async def photo(m,s):
-  if not admin(m.from_user.id): return
-  d=await s.get_data(); p=m.photo[-1]; file=UP/f'post{d["post"]}_{datetime.now().strftime("%Y%m%d_%H%M%S_%f")}.jpg'; await m.bot.download(p,destination=file)
-  with conn() as c: c.execute('INSERT INTO shots(post_id,file_id,path,created_at) VALUES (?,?,?,?)',(d['post'],p.file_id,str(file),datetime.now().isoformat()))
-  n=d.get('count',0)+1; await s.update_data(count=n); await m.answer(f'Скриншот сохранён. Всего в посте: {n}.')
- @dp.callback_query(F.data=='postdone')
- async def done(q,s):
-  if not admin(q.from_user.id): return await q.answer('Нет доступа',show_alert=True)
-  d=await s.get_data()
-  if d.get('post'):
-   with conn() as c: c.execute('UPDATE posts SET status=? WHERE id=?',('uploaded',d['post']))
-  await q.message.answer('Пост и скриншоты сохранены. Распознавание ещё не подключено — следующий этап.',reply_markup=posts()); await q.answer()
- @dp.callback_query(F.data=='postnext')
- async def nextpost(q,s):
-  if not admin(q.from_user.id): return await q.answer('Нет доступа',show_alert=True)
-  if not (await s.get_data()).get('day'): return await q.answer('Сначала выбери день',show_alert=True)
-  await s.set_state(Flow.author); await q.message.answer('Отправь username автора следующего поста.'); await q.answer()
- @dp.callback_query(F.data=='dayend')
- async def endday(q,s):
-  if not admin(q.from_user.id): return await q.answer('Нет доступа',show_alert=True)
-  d=await s.get_data()
-  if d.get('day'):
-   with conn() as c: c.execute('UPDATE days SET status=? WHERE id=?',('finished',d['day']))
-  await s.update_data(day=None,post=None); await s.set_state(Flow.author); await q.message.answer('День закрыт. Выбери следующий день или закончи неделю:',reply_markup=days()); await q.answer()
- @dp.callback_query(F.data=='weekend')
- async def endweek(q,s):
-  if not admin(q.from_user.id): return await q.answer('Нет доступа',show_alert=True)
-  d=await s.get_data()
-  if d.get('week'):
-   with conn() as c: c.execute('UPDATE weeks SET status=? WHERE id=?',('finished',d['week']))
-  await s.clear(); await q.message.answer('Неделя закрыта, записи и скриншоты сохранены. Отчёт добавим следующим этапом.',reply_markup=home()); await q.answer()
- @dp.callback_query(F.data=='history')
- async def history(q):
-  if not admin(q.from_user.id): return await q.answer('Нет доступа',show_alert=True)
-  with conn() as c: rows=c.execute('SELECT id,label,status FROM weeks ORDER BY id DESC LIMIT 10').fetchall()
-  await q.message.answer('Проверки:\n'+('\n'.join(f'#{a} {b} — {z}' for a,b,z in rows) if rows else 'Пока нет недель.')); await q.answer()
- await dp.start_polling(bot)
-if __name__=='__main__': asyncio.run(main())
+    if not TOKEN or not ADMIN_ID: raise RuntimeError("Укажи BOT_TOKEN и ADMIN_ID в .env")
+    init_db(); bot=Bot(TOKEN); dp=Dispatcher(storage=MemoryStorage())
+
+    @dp.message(CommandStart())
+    async def start(m):
+        if is_admin(m.from_user.id): await m.answer("Matsuo Checker — админ-панель\nВыбери модуль:",reply_markup=home())
+        else: await m.answer("Бот закрытый. Доступ только администратору.")
+    @dp.message(Command("id"))
+    async def getid(m): await m.answer(f"Твой Telegram ID: {m.from_user.id}")
+    @dp.callback_query(F.data=="home")
+    async def gohome(q): await q.message.answer("Выбери модуль:",reply_markup=home()); await q.answer()
+
+    # LIKE CHAT: roster belongs to this particular weekly check
+    @dp.callback_query(F.data=="like")
+    async def like_start(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        await s.clear(); await s.set_state(Flow.like_roster)
+        await q.message.answer("❤️ LIKE CHAT — новая недельная проверка\nПришли список участников одним сообщением, по одному на строку. Rest можно указать так: nickname — rest. Список действует только для этой недели.")
+        await q.answer()
+    @dp.message(Flow.like_roster)
+    async def like_roster(m,s):
+        if not is_admin(m.from_user.id): return
+        names=[]
+        for line in (m.text or "").splitlines():
+            line=line.strip()
+            if not line: continue
+            rest=int("rest" in line.lower())
+            nick=line.replace("— rest","").replace("- rest","").replace("REST","").strip().lstrip("@")
+            if nick: names.append((nick,rest))
+        if not names: return await m.answer("Не вижу участников. Отправь никнеймы построчно.")
+        label=datetime.now().strftime("Like Chat • %d.%m.%Y %H:%M")
+        with connect() as c:
+            cid=c.execute("INSERT INTO checks(kind,label,status,created) VALUES('like',?,'active',?)",(label,datetime.now().isoformat())).lastrowid
+            c.executemany("INSERT INTO members(check_id,nick,rest) VALUES(?,?,?)",[(cid,n,r) for n,r in names])
+        await s.update_data(check_id=cid,day_id=None,post_id=None)
+        await s.set_state(Flow.like_author)
+        await m.answer(f"Список сохранён: {len(names)} участников, Rest: {sum(r for n,r in names)}.\nНачинаем неделю. Выбери первый день:",reply_markup=days_kb(cid))
+    @dp.callback_query(F.data.startswith("day:"))
+    async def choose_day(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        d=await s.get_data()
+        if not d.get("check_id"): return await q.answer("Сначала создай недельную проверку Like Chat",show_alert=True)
+        name=q.data[4:]
+        with connect() as c: did=c.execute("INSERT INTO days(check_id,name,date,status) VALUES(?,?,?,'active')",(d["check_id"],name,datetime.now().date().isoformat())).lastrowid
+        await s.update_data(day_id=did,post_id=None)
+        await s.set_state(Flow.like_author)
+        await q.message.answer(f"📅 {name}\nНапиши автора первого видео / поста (username или имя).")
+        await q.answer()
+    @dp.message(Flow.like_author)
+    async def like_author(m,s):
+        if not is_admin(m.from_user.id): return
+        d=await s.get_data()
+        if not d.get("day_id"): return await m.answer("Выбери день недели кнопкой.")
+        author=(m.text or "").strip().lstrip("@")
+        if not author: return await m.answer("Напиши автора текстом.")
+        with connect() as c: pid=c.execute("INSERT INTO posts(day_id,author,status) VALUES(?,?,'uploading')",(d["day_id"],author)).lastrowid
+        await s.update_data(post_id=pid,shot_count=0); await s.set_state(Flow.like_photos)
+        await m.answer(f"Автор @{author} сохранён. Теперь присылай скриншоты фото или документами. Можно отправлять много сообщений и альбомов. Когда закончишь, нажми «Проверить пост».",reply_markup=post_kb())
+    async def save_file(m,s,parent_type,parent_id):
+        f=None
+        if m.photo: f=m.photo[-1]
+        elif m.document and (m.document.mime_type or "").startswith("image/"): f=m.document
+        if not f: return False
+        d=await s.get_data()
+        ext=".jpg" if m.photo else Path(m.document.file_name or "image.png").suffix or ".png"
+        path=FILES/f"{parent_type}_{parent_id}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}{ext}"
+        try: await bot.download(f,destination=path)
+        except Exception:
+            log.exception("Image download failed")
+            await m.answer("Не получилось скачать файл с Telegram. Попробуй отправить изображение ещё раз."); return True
+        with connect() as c: c.execute("INSERT INTO screenshots(parent_type,parent_id,file_id,path,created) VALUES(?,?,?,?,?)",(parent_type,parent_id,f.file_id,str(path),datetime.now().isoformat()))
+        await s.update_data(shot_count=d.get("shot_count",0)+1)
+        await m.answer(f"Скриншот сохранён. Загружено: {d.get('shot_count',0)+1}")
+        return True
+    @dp.message(Flow.like_photos)
+    async def like_upload(m,s):
+        if not is_admin(m.from_user.id): return
+        d=await s.get_data()
+        if not d.get("post_id"): return await m.answer("Сначала укажи автора поста.")
+        if await save_file(m,s,"post",d["post_id"]): return
+        await m.answer("Пришли изображение скриншота или нажми кнопку, если загрузка закончена.",reply_markup=post_kb())
+    @dp.callback_query(F.data=="checkpost")
+    async def checkpost(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        d=await s.get_data()
+        if not d.get("post_id"): return await q.answer("Нет активного поста",show_alert=True)
+        with connect() as c:
+            count=c.execute("SELECT COUNT(*) n FROM screenshots WHERE parent_type='post' AND parent_id=?",(d["post_id"],)).fetchone()["n"]
+            c.execute("UPDATE posts SET status='uploaded_for_review' WHERE id=?",(d["post_id"],))
+        await q.message.answer(f"Пост отмечен как загруженный: {count} скриншотов.\nВнимание: автоматическое компьютерное распознавание Instagram на изображениях требует подключенного OCR/vision сервиса; сейчас бот архивирует материалы, но не выдумывает результат проверки. Следующий этап — распознавание и ручная корректировка.",reply_markup=post_kb())
+        await q.answer()
+    @dp.callback_query(F.data=="nextpost")
+    async def nextpost(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        d=await s.get_data()
+        if not d.get("day_id"): return await q.answer("Сначала выбери день",show_alert=True)
+        await s.update_data(post_id=None); await s.set_state(Flow.like_author)
+        await q.message.answer("Напиши автора следующего видео / поста."); await q.answer()
+    @dp.callback_query(F.data=="finishday")
+    async def finishday(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        d=await s.get_data()
+        if not d.get("day_id"): return await q.answer("Нет активного дня",show_alert=True)
+        with connect() as c: c.execute("UPDATE days SET status='finished' WHERE id=?",(d["day_id"],))
+        await s.update_data(day_id=None,post_id=None); await s.set_state(Flow.like_author)
+        await q.message.answer("День сохранён. Выбери следующий день или заверши неделю.",reply_markup=days_kb(d["check_id"])); await q.answer()
+    @dp.callback_query(F.data.startswith("finish:"))
+    async def finishweek(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        cid=int(q.data.split(":")[1])
+        with connect() as c: c.execute("UPDATE checks SET status='finished' WHERE id=?",(cid,))
+        await s.clear()
+        await q.message.answer("Недельная проверка закрыта и сохранена в архив. Пока распознавание не внесено, автоматические пропуски не рассчитываются. Архив доступен из меню.",reply_markup=home()); await q.answer()
+
+    # SUBSCRIPTIONS: one weekly pass, per participant and selected account
+    @dp.callback_query(F.data=="subs")
+    async def subs_start(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        await s.clear(); await s.set_state(Flow.sub_roster)
+        await q.message.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт с которого подписывается | аккаунт, на который нужны подписки | открытый/закрытый\nНапример: Lika | @lika_main | @lika_private | закрытый")
+        await q.answer()
+    @dp.message(Flow.sub_roster)
+    async def sub_roster(m,s):
+        if not is_admin(m.from_user.id): return
+        rows=[]
+        for line in (m.text or "").splitlines():
+            parts=[x.strip().lstrip("@") for x in line.split("|")]
+            if len(parts)>=3 and all(parts[:3]): rows.append((parts[0],parts[1],parts[2],parts[3] if len(parts)>3 else "не указан"))
+        if not rows: return await m.answer("Формат не распознан. Нужны строки: ник | аккаунт-источник | целевой аккаунт | открытый/закрытый")
+        label=datetime.now().strftime("Subscriptions • %d.%m.%Y %H:%M")
+        with connect() as c:
+            cid=c.execute("INSERT INTO checks(kind,label,status,created) VALUES('subs',?,'active',?)",(label,datetime.now().isoformat())).lastrowid
+            c.executemany("INSERT INTO sub_people(check_id,nick,source_account,target_account,target_private) VALUES(?,?,?,?,?)",[(cid,*r) for r in rows])
+        await s.update_data(sub_check_id=cid,sub_index=0)
+        await s.set_state(Flow.sub_person)
+        await send_sub_person(m,s)
+    async def send_sub_person(m,s):
+        d=await s.get_data()
+        with connect() as c: people=c.execute("SELECT id,nick,source_account,target_account,target_private FROM sub_people WHERE check_id=? ORDER BY id",(d["sub_check_id"],)).fetchall()
+        idx=d.get("sub_index",0)
+        if idx>=len(people):
+            await s.clear()
+            await m.answer("Все участники пройдены. Проверка сохранена в архив. Итоговый отчет и автоматическая сверка добавляются в следующем компоненте.",reply_markup=home()); return
+        p=people[idx]
+        await s.update_data(sub_person_id=p["id"],sub_nick=p["nick"])
+        await s.set_state(Flow.sub_photos)
+        await m.answer(f"Участник {idx+1}/{len(people)}: {p['nick']}\nИсточник подписок: @{p['source_account']}\nЦелевой аккаунт: @{p['target_account']} ({p['target_private']})\nПришли скриншоты списка подписок/подписчиков для этого участника. После загрузки нажми «Следующий участник».",reply_markup=kb([("➡️ Следующий участник","subnext"),("🏁 Завершить и сохранить","subfinish")]))
+    @dp.message(Flow.sub_photos)
+    async def sub_upload(m,s):
+        if not is_admin(m.from_user.id): return
+        d=await s.get_data()
+        if await save_file(m,s,"subperson",d["sub_person_id"]): return
+        await m.answer("Пришли скриншот или нажми «Следующий участник».")
+    @dp.callback_query(F.data=="subnext")
+    async def subnext(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        d=await s.get_data(); await s.update_data(sub_index=d.get("sub_index",0)+1); await send_sub_person(q.message,s); await q.answer()
+    @dp.callback_query(F.data=="subfinish")
+    async def subfinish(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        await s.clear(); await q.message.answer("Проверка подписок сохранена. Открой архив для истории.",reply_markup=home()); await q.answer()
+
+    # Archive and downloadable CSV index
+    @dp.callback_query(F.data=="archive")
+    async def archive(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        await q.message.answer("Выбери архив:",reply_markup=archive_kb()); await q.answer()
+    @dp.callback_query(F.data.startswith("arch:"))
+    async def show_archive(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        kind=q.data.split(":")[1]
+        with connect() as c: rows=c.execute("SELECT id,label,status,created FROM checks WHERE kind=? ORDER BY id DESC",(kind,)).fetchall()
+        text=("Архив Like Chat:\n" if kind=="like" else "Архив подписок:\n")
+        text+="\n".join(f"#{r['id']} • {r['label']} • {r['status']}" for r in rows) or "Архив пока пуст."
+        await q.message.answer(text[:4000],reply_markup=kb([("📥 Скачать CSV-архив","export:"+kind),("⬅️ Назад","archive")]))
+        await q.answer()
+    @dp.callback_query(F.data.startswith("export:"))
+    async def export(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        kind=q.data.split(":")[1]; buf=io.StringIO(); w=csv.writer(buf)
+        with connect() as c:
+            if kind=="like":
+                w.writerow(["check_id","week","day","author","post_status","screenshot_count","participant","rest","liked","commented","missed"])
+                rows=c.execute("""SELECT ch.id,ch.label,d.name,p.author,p.status,
+                (SELECT COUNT(*) FROM screenshots ss WHERE ss.parent_type='post' AND ss.parent_id=p.id),
+                m.nick,m.rest,r.liked,r.commented,r.missed
+                FROM checks ch LEFT JOIN days d ON d.check_id=ch.id LEFT JOIN posts p ON p.day_id=d.id
+                LEFT JOIN members m ON m.check_id=ch.id LEFT JOIN post_results r ON r.post_id=p.id
+                WHERE ch.kind='like' ORDER BY ch.id,d.id,p.id,m.id""").fetchall()
+            else:
+                w.writerow(["check_id","week","participant","source_account","target_account","target_private","checked_screenshots","following","followers","mutual","non_mutual","notes"])
+                rows=c.execute("""SELECT ch.id,ch.label,sp.nick,sp.source_account,sp.target_account,sp.target_private,
+                (SELECT COUNT(*) FROM screenshots ss WHERE ss.parent_type='subperson' AND ss.parent_id=sp.id),
+                sr.found_following,sr.found_followers,sr.mutual,sr.non_mutual,sr.note
+                FROM checks ch LEFT JOIN sub_people sp ON sp.check_id=ch.id LEFT JOIN sub_results sr ON sr.person_id=sp.id
+                WHERE ch.kind='subs' ORDER BY ch.id,sp.id""").fetchall()
+            for r in rows: w.writerow(list(r))
+        data=buf.getvalue().encode("utf-8-sig")
+        await q.message.answer_document(BufferedInputFile(data,filename=f"matsuo_{kind}_archive.csv"),caption="Экспорт архива CSV. Это сохраненные данные, а не распознанные результаты."); await q.answer()
+
+    await dp.start_polling(bot)
+if __name__=="__main__": asyncio.run(main())
