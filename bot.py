@@ -66,6 +66,24 @@ async def main():
     @dp.message(Command("id"))
     async def getid(m): await m.answer(f"Твой Telegram ID: {m.from_user.id}")
 
+    @dp.message(Command("backup"))
+    async def admin_backup(m):
+        if not is_admin(m.from_user.id):
+            return await m.answer("Доступ только администратору.")
+        archive_path=DB.parent / f"matsuo-backup-{datetime.now():%Y%m%d-%H%M%S}.zip"
+        try:
+            await m.answer("Создаю резервную копию базы и всех сохранённых скриншотов…")
+            from backup import create_backup
+            await asyncio.to_thread(create_backup,DB,FILES,archive_path)
+            data=await asyncio.to_thread(archive_path.read_bytes)
+            await m.answer_document(BufferedInputFile(data,filename=archive_path.name),
+                caption="Резервная копия Matsuo Checker. Сохрани файл отдельно от сервера — он содержит архив проверок и исходные скриншоты.")
+        except Exception as exc:
+            log.exception("Admin backup failed")
+            await m.answer(f"Не удалось создать резервную копию: {exc}")
+        finally:
+            archive_path.unlink(missing_ok=True)
+
     @dp.message(Command("status"))
     async def admin_status(m):
         if not is_admin(m.from_user.id):
