@@ -6,7 +6,7 @@ from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove, BufferedInputFile, FSInputFile
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove, BufferedInputFile, FSInputFile, BotCommand
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -58,6 +58,13 @@ async def safe_answer(m,text,**kw):
 async def main():
     if not TOKEN or not ADMIN_ID: raise RuntimeError("Укажи BOT_TOKEN и ADMIN_ID в .env")
     init_db(); bot=Bot(TOKEN); dp=Dispatcher(storage=MemoryStorage())
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Запустить бота"),
+        BotCommand(command="menu", description="Показать главное меню"),
+        BotCommand(command="status", description="Статус системы"),
+        BotCommand(command="backup", description="Создать резервную копию"),
+        BotCommand(command="id", description="Показать мой Telegram ID"),
+    ])
 
     @dp.message(CommandStart())
     async def start(m, state):
@@ -95,7 +102,7 @@ async def main():
     @dp.message(F.text == "🙈 Скрыть меню")
     async def hide_menu(m, state):
         if not is_admin(m.from_user.id): return
-        await m.answer("Главное меню скрыто. Вернуть его можно командой /menu.",reply_markup=ReplyKeyboardRemove())
+        await m.answer("Главное меню скрыто. Вернуть его можно через меню команд Telegram: выбери /menu («Показать главное меню»).",reply_markup=ReplyKeyboardRemove())
 
     @dp.message(F.text == "🗃 Архив")
     async def archive_menu(m, state):
