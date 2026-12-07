@@ -64,7 +64,7 @@ class ReportTests(unittest.TestCase):
             data=make_report(str(db),2,"subs")
             wb=load_workbook(BytesIO(data),data_only=True)
             sheet=wb["Подписки"]
-            self.assertEqual(wb["Сводка"]["A5"].value,"Участников подтверждено администратором")
+            self.assertEqual(wb["Сводка"]["A5"].value,"Аккаунтов проверено и подтверждено")
             self.assertEqual(wb["Сводка"]["B5"].value,2)
             self.assertEqual(wb["Сводка"]["A6"].value,"Аккаунтов ожидают подтверждения")
             self.assertEqual(wb["Сводка"]["B6"].value,2)
