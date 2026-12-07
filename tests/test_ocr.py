@@ -3,7 +3,7 @@ from ocr import extract_candidates, match_roster
 
 class OCRTextMatchingTests(unittest.TestCase):
     def test_extracts_usernames_and_ignores_common_ui_words(self):
-        found=extract_candidates("Instagram\\nFollowing\\n@alice.chan\\n@bob_2026\\nMessage")
+        found=extract_candidates("Instagram\nFollowing\n@alice.chan\n@bob_2026\nMessage")
         self.assertIn("alice.chan",found)
         self.assertIn("bob_2026",found)
         self.assertNotIn("instagram",found)
