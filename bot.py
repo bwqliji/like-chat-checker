@@ -337,7 +337,7 @@ async def main():
                         shots=c.execute("SELECT path FROM screenshots WHERE parent_type=? AND parent_id=? ORDER BY id",("subperson_"+mode,person["id"])).fetchall()
                         raw="\\n".join(await asyncio.gather(*[asyncio.to_thread(read_image_text,x["path"]) for x in shots])) if shots else ""
                         candidates={x.lower().lstrip("@").strip() for x in extract_candidates(raw)}
-                        found=target in candidates or target in raw.lower()
+                        found=target in candidates
                         states[mode]="да" if found and shots else ("нет" if shots else "не загружено")
                         if shots: notes.append(f"{mode}: {len(shots)} скриншотов, {len(candidates)} usernames OCR")
                     mutual="да" if states["following"]=="да" and states["followers"]=="да" else ("нет" if states["following"]=="нет" or states["followers"]=="нет" else "не вычислено")
