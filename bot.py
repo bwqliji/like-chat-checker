@@ -96,14 +96,18 @@ async def main():
                 checks=c.execute("SELECT COUNT(*) FROM checks").fetchone()[0]
                 shots=c.execute("SELECT COUNT(*) FROM screenshots").fetchone()[0]
             disk=shutil.disk_usage(DB.parent)
+            uploads_disk=shutil.disk_usage(FILES)
             try:
                 ocr=subprocess.run(["tesseract","--version"],capture_output=True,text=True,timeout=5)
                 ocr_status="доступен" if ocr.returncode==0 else "не найден"
             except (OSError,subprocess.TimeoutExpired):
                 ocr_status="не найден"
+            db_size=DB.stat().st_size/(1024*1024) if DB.exists() else 0
             text=(f"🩺 Matsuo Checker — статус\\nБаза данных: {integrity}\\n"
                   f"Архивных проверок: {checks}\\nСохранённых скриншотов: {shots}\\n"
-                  f"OCR Tesseract: {ocr_status}\\nСвободно на диске: {disk.free // (1024**3)} ГБ")
+                  f"Размер SQLite: {db_size:.1f} МБ\\nOCR Tesseract: {ocr_status}\\n"
+                  f"Свободно на диске базы: {disk.free // (1024**3)} ГБ\\n"
+                  f"Свободно на диске скриншотов: {uploads_disk.free // (1024**3)} ГБ")
             await m.answer(text)
         except Exception as exc:
             log.exception("Status command failed")
