@@ -84,7 +84,7 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(summary["C2"].value,"РЕСТ")
             self.assertEqual(summary["E2"].value,0)
             self.assertEqual(wb["Периоды РЕСТА"]["A2"].value,"alice")
-            self.assertEqual(wb["Периоды РЕСТА"]["B2"].value,"2026-12-07")
+            self.assertEqual(wb["Периоды РЕСТА"]["B2"].value,"07.12.2026")
 
     def test_missing_check_fails_cleanly(self):
         with tempfile.TemporaryDirectory() as td:
