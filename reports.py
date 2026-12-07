@@ -1,5 +1,6 @@
 """Excel report builder for Matsuo Checker."""
 import sqlite3
+from datetime import datetime
 from io import BytesIO
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
@@ -58,7 +59,7 @@ def make_report(db_path, check_id, kind="like"):
         ws2.append(["Участник", "Периоды РЕСТА"] + [d["name"] for d in days] + ["Лайков найдено", "Пропусков по постам"])
         for person in people:
             own_periods = [r for r in rest_rows if r["nick"] == person["nick"]]
-            rest_label = "; ".join(f'{r["start_date"]} — {r["end_date"]}' for r in own_periods)
+            rest_label = "; ".join(f'{datetime.strptime(r["start_date"], "%Y-%m-%d").strftime("%d.%m.%Y")} — {datetime.strptime(r["end_date"], "%Y-%m-%d").strftime("%d.%m.%Y")}' for r in own_periods)
             if person["rest"]:
                 rest_label = (rest_label + "; " if rest_label else "") + "старый статус РЕСТ"
             if not rest_label:
@@ -96,7 +97,7 @@ def make_report(db_path, check_id, kind="like"):
         ws_rest = wb.create_sheet("Периоды РЕСТА")
         ws_rest.append(["Участник", "Начало РЕСТА", "Окончание РЕСТА"])
         for r in rest_rows:
-            ws_rest.append([r["nick"], r["start_date"], r["end_date"]])
+            ws_rest.append([r["nick"], datetime.strptime(r["start_date"], "%Y-%m-%d").strftime("%d.%m.%Y"), datetime.strptime(r["end_date"], "%Y-%m-%d").strftime("%d.%m.%Y")])
 
     else:
         pair_count = con.execute("SELECT COUNT(*) FROM sub_pair_results r JOIN sub_people p ON p.id=r.person_id WHERE p.check_id=?", (check_id,)).fetchone()[0]
