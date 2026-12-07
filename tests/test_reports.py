@@ -16,6 +16,8 @@ class ReportTests(unittest.TestCase):
         CREATE TABLE screenshots(id INTEGER PRIMARY KEY,parent_type TEXT,parent_id INTEGER,file_id TEXT,path TEXT,created TEXT);
         CREATE TABLE sub_people(id INTEGER PRIMARY KEY,check_id INTEGER,nick TEXT,source_account TEXT,target_account TEXT,target_private TEXT);
         CREATE TABLE sub_results(id INTEGER PRIMARY KEY,person_id INTEGER,account TEXT,found_following TEXT,found_followers TEXT,mutual TEXT,non_mutual TEXT,note TEXT,confirmed INTEGER DEFAULT 0);
+        CREATE TABLE rest_periods(id INTEGER PRIMARY KEY,check_id INTEGER,member_id INTEGER,start_date TEXT,end_date TEXT,created TEXT);
+        CREATE TABLE sub_pair_results(id INTEGER PRIMARY KEY,person_id INTEGER,checking_role TEXT,checking_account TEXT,target_person_id INTEGER,target_account TEXT,found TEXT,confirmed INTEGER DEFAULT 0,note TEXT);
         INSERT INTO checks VALUES(1,'like','Week 1','finished','today');
         INSERT INTO members VALUES(1,1,'alice',0),(2,1,'bob',1);
         INSERT INTO days VALUES(1,1,'Monday','2026-12-07','finished');
@@ -53,18 +55,38 @@ class ReportTests(unittest.TestCase):
             con.execute("INSERT INTO sub_people VALUES(2,2,'Matsuo','source_b','target_b','open')")
             con.execute("INSERT INTO sub_results VALUES(1,1,'source_a','да','нет','нет','да','OCR needs review',0)")
             con.execute("INSERT INTO sub_results VALUES(2,2,'source_b','да','да','да','нет','Admin confirmed',1)")
+            con.executemany("INSERT INTO sub_pair_results(person_id,checking_role,checking_account,target_person_id,target_account,found,confirmed,note) VALUES(?,?,?,?,?,?,?,?)",[
+                (1,"source","source_a",2,"target_b","да",1,"checked"),
+                (1,"target","target_a",2,"target_b","да",1,"checked"),
+                (2,"source","source_b",1,"target_a","нет",0,"pending"),
+                (2,"target","target_b",1,"target_a","нет",0,"pending")])
             con.commit(); con.close()
             data=make_report(str(db),2,"subs")
             wb=load_workbook(BytesIO(data),data_only=True)
             sheet=wb["Подписки"]
             self.assertEqual(wb["Сводка"]["A5"].value,"Участников подтверждено администратором")
-            self.assertEqual(wb["Сводка"]["B5"].value,1)
-            self.assertEqual(wb["Сводка"]["A6"].value,"Участников ожидают подтверждения")
-            self.assertEqual(wb["Сводка"]["B6"].value,1)
+            self.assertEqual(wb["Сводка"]["B5"].value,2)
+            self.assertEqual(wb["Сводка"]["A6"].value,"Аккаунтов ожидают подтверждения")
+            self.assertEqual(wb["Сводка"]["B6"].value,2)
             self.assertEqual(sheet["J2"].value,"ОЖИДАЕТ ПОДТВЕРЖДЕНИЯ")
             self.assertEqual(sheet["J3"].value,"Подтверждено администратором")
-            self.assertEqual(sheet["F2"].value,"да")
-            self.assertEqual(sheet["G2"].value,"нет")
+            pairs=wb["Подписки по парам"]
+            self.assertEqual(pairs["B2"].value,"source_a")
+            self.assertEqual(pairs["E2"].value,"да")
+
+    def test_rest_periods_are_shown_and_excluded_from_day_totals(self):
+        with tempfile.TemporaryDirectory() as td:
+            db=Path(td)/"test.sqlite"; self.make_like_db(db)
+            con=sqlite3.connect(db)
+            con.execute("INSERT INTO rest_periods(check_id,member_id,start_date,end_date,created) VALUES(1,1,'2026-12-07','2026-12-07','today')")
+            con.commit(); con.close()
+            data=make_report(str(db),1,"like")
+            wb=load_workbook(BytesIO(data),data_only=True)
+            summary=wb["Участники по дням"]
+            self.assertEqual(summary["C2"].value,"РЕСТ")
+            self.assertEqual(summary["E2"].value,0)
+            self.assertEqual(wb["Периоды РЕСТА"]["A2"].value,"alice")
+            self.assertEqual(wb["Периоды РЕСТА"]["B2"].value,"2026-12-07")
 
     def test_missing_check_fails_cleanly(self):
         with tempfile.TemporaryDirectory() as td:
