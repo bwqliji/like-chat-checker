@@ -92,9 +92,10 @@ async def main():
         await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт с которого подписывается | аккаунт, на который нужны подписки | открытый/закрытый\nНапример: Lika | @lika_main | @lika_private | закрытый", reply_markup=home())
 
     @dp.message(F.text == "🗃 Архив")
-    async def archive_menu(m):
+    async def archive_menu(m, state):
         if not is_admin(m.from_user.id):
             return await m.answer("Доступ только администратору.")
+        await state.clear()
         await m.answer("Выбери архив:", reply_markup=archive_kb())
 
     @dp.message(Command("backup"))
@@ -148,7 +149,10 @@ async def main():
             await m.answer(f"Не удалось получить статус: {exc}")
 
     @dp.callback_query(F.data=="home")
-    async def gohome(q): await q.message.answer("Выбери модуль:",reply_markup=home()); await q.answer()
+    async def gohome(q, state):
+        await state.clear()
+        await q.message.answer("Выбери модуль:",reply_markup=home())
+        await q.answer()
 
     # LIKE CHAT: roster belongs to this particular weekly check
     @dp.callback_query(F.data=="like")
@@ -526,8 +530,9 @@ async def main():
 
     # Archive and downloadable CSV index
     @dp.callback_query(F.data=="archive")
-    async def archive(q):
+    async def archive(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        await state.clear()
         await q.message.answer("Выбери архив:",reply_markup=archive_kb()); await q.answer()
     @dp.callback_query(F.data.startswith("arch:"))
     async def show_archive(q):
