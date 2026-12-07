@@ -286,8 +286,26 @@ async def main():
         with connect() as c: rows=c.execute("SELECT id,label,status,created FROM checks WHERE kind=? ORDER BY id DESC",(kind,)).fetchall()
         text=("Архив Like Chat:\n" if kind=="like" else "Архив подписок:\n")
         text+="\n".join(f"#{r['id']} • {r['label']} • {r['status']}" for r in rows) or "Архив пока пуст."
-        await q.message.answer(text[:4000],reply_markup=kb([("📊 Excel-отчёт последней проверки","report:"+kind),("📥 Скачать CSV-архив","export:"+kind),("⬅️ Назад","archive")]))
+        buttons=[[(f"📊 Excel #{r['id']}","reportid:"+str(r["id"]))] for r in rows[:10]]
+        buttons += [[("📊 Excel последней проверки","report:"+kind)], [("📥 Скачать CSV-архив","export:"+kind)], [("⬅️ Назад","archive")]]
+        await q.message.answer(text[:4000],reply_markup=InlineKeyboardMarkup(inline_keyboard=[row[0] for row in buttons]))
         await q.answer()
+    @dp.callback_query(F.data.startswith("reportid:"))
+    async def report_by_id(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        cid=int(q.data.split(":")[1])
+        with connect() as c:
+            row=c.execute("SELECT id,label,kind FROM checks WHERE id=?",(cid,)).fetchone()
+        if not row: return await q.answer("Проверка не найдена",show_alert=True)
+        try:
+            from reports import make_report
+            data=await asyncio.to_thread(make_report,str(DB),cid,row["kind"])
+            await q.message.answer_document(BufferedInputFile(data,filename=f"matsuo_{row['kind']}_check_{cid}.xlsx"),caption=f"Excel-отчёт: {row['label']}\\nРезультаты OCR предварительные.")
+        except Exception as exc:
+            log.exception("Excel report generation failed")
+            await q.message.answer(f"Не удалось собрать отчёт: {exc}")
+        await q.answer()
+
     @dp.callback_query(F.data.startswith("report:"))
     async def report_export(q):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
