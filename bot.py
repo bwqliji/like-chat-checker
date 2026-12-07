@@ -6,7 +6,7 @@ from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile, FSInputFile
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, BufferedInputFile, FSInputFile
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -47,7 +47,7 @@ def init_db():
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sub_results_person ON sub_results(person_id)")
 def is_admin(uid): return ADMIN_ID != 0 and uid==ADMIN_ID
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=a,callback_data=b)] for a,b in rows])
-def home(): return kb([("❤️ Like Chat","like"),("🔁 Chat Subscriptions","subs"),("🗃 Архив проверок","archive")])
+def home(): return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="❤️ Like Chat"),KeyboardButton(text="🔁 Chat Subscriptions")],[KeyboardButton(text="🗃 Архив")]],resize_keyboard=True,is_persistent=True,input_field_placeholder="Выбери раздел Matsuo Checker")
 def days_kb(checkid): return kb([(d,"day:"+d) for d in ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"]]+[("🏁 Завершить неделю","finish:"+str(checkid))])
 def post_kb(): return kb([("🔎 Проверить загруженный пост","checkpost"),("➕ Добавить следующий пост","nextpost"),("✅ Завершить день","finishday")])
 def archive_kb(): return kb([("❤️ Архив Like Chat","arch:like"),("🔁 Архив подписок","arch:subs"),("⬅️ Меню","home")])
@@ -65,6 +65,37 @@ async def main():
         else: await m.answer("Бот закрытый. Доступ только администратору.")
     @dp.message(Command("id"))
     async def getid(m): await m.answer(f"Твой Telegram ID: {m.from_user.id}")
+
+    @dp.message(Command("menu"))
+    async def show_menu(m, state):
+        if not is_admin(m.from_user.id):
+            return await m.answer("Бот закрытый. Доступ только администратору.")
+        await state.clear()
+        await m.answer("Главное меню Matsuo Checker:", reply_markup=home())
+
+    # Постоянные кнопки главного меню. Регистрируем до обработчиков FSM,
+    # чтобы переход в другой раздел сбрасывал незавершённый сценарий.
+    @dp.message(F.text == "❤️ Like Chat")
+    async def like_menu(m, state):
+        if not is_admin(m.from_user.id):
+            return await m.answer("Доступ только администратору.")
+        await state.clear()
+        await state.set_state(Flow.like_roster)
+        await m.answer("❤️ LIKE CHAT — новая недельная проверка\\nПришли список участников одним сообщением, по одному на строку. Rest можно указать так: nickname — rest. Список действует только для этой недели.", reply_markup=home())
+
+    @dp.message(F.text == "🔁 Chat Subscriptions")
+    async def subs_menu(m, state):
+        if not is_admin(m.from_user.id):
+            return await m.answer("Доступ только администратору.")
+        await state.clear()
+        await state.set_state(Flow.sub_roster)
+        await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\\nПришли участников построчно в формате:\\nник | аккаунт с которого подписывается | аккаунт, на который нужны подписки | открытый/закрытый\\nНапример: Lika | @lika_main | @lika_private | закрытый", reply_markup=home())
+
+    @dp.message(F.text == "🗃 Архив")
+    async def archive_menu(m):
+        if not is_admin(m.from_user.id):
+            return await m.answer("Доступ только администратору.")
+        await m.answer("Выбери архив:", reply_markup=archive_kb())
 
     @dp.message(Command("backup"))
     async def admin_backup(m):
