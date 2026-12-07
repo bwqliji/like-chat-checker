@@ -1,23 +1,39 @@
 # Matsuo Like Chat Checker
 
-Private-admin Telegram bot with two independent check modules:
-- **Like Chat:** create a weekly check, paste that week's participant roster (Rest can be marked on the same roster), choose weekday, enter post author, upload multiple screenshot images, close each day/week, and keep the check in the archive.
-- **Chat Subscriptions:** create a weekly one-time check; enter each participant, source account (the account used to check), target account (the account whose subscription state is being checked), and public/private status; upload screenshots per participant.
-- **Archive:** browse past checks and download saved check metadata as CSV.
-- SQLite stores checks, participants, dates, posts, screenshot records and files locally.
+Админский Telegram-бот для недельных проверок Instagram активности.
 
-## Run locally
-1. Install Python 3.11+.
-2. Install dependencies: `pip install -r requirements.txt`.
-3. Copy `.env.example` to `.env`.
-4. Create a Telegram bot with BotFather and set its token as `BOT_TOKEN`.
-5. Get your numeric Telegram user ID using the bot's `/id` command after launch (or an ID helper), then set `ADMIN_ID`.
-6. Run `python bot.py`.
+## Что уже есть в коде
 
-## Important status
-The current code is the first integrated bot implementation for data collection, week/day/post workflows, subscription account pairs, local SQLite/file persistence, archive browsing, and CSV export. **It does not yet perform reliable automatic visual recognition of Instagram likes/comments/following lists, calculate final activity/absence counts, or identify mutual/non-mutual subscriptions from screenshots.** Those require a tested OCR/vision pipeline and a review screen; the bot explicitly does not fabricate results.
+- **Like Chat:** недельный список участников; Rest можно указать в списке как `ник — rest`; выбор дня недели; добавление постов/видео по автору; загрузка множества скриншотов; локальное сохранение оригиналов.
+- **Предварительное OCR Like Chat:** кнопка «Проверить пост» запускает локальный Tesseract OCR по скриншотам, ищет ники участников и сохраняет предварительные отметки «найдено / не найдено / возможная ошибка распознавания». Rest не включается в пропуски.
+- **Chat Subscriptions:** отдельная недельная проверка с участником, аккаунтом-источником, целевым аккаунтом и статусом приватности; загрузка скриншотов для каждого.
+- **Архив:** списки проверок и CSV-экспорт сохраненных данных/результатов.
+- **SQLite + папка uploads:** база и оригинальные скриншоты хранятся на диске хоста, а не только в памяти бота.
+- **Dockerfile:** образ с Python и Tesseract OCR для хостинга.
 
-## Hosting and persistence
-A public GitHub repository does not run a Telegram bot by itself. Deployment needs a host that supports a continuously running Python process, environment secrets, and persistent disk/volume for `data/` and `uploads/`. Do not deploy on an ephemeral filesystem if you need to keep original screenshots and the archive. Free host tiers can sleep, limit runtime, or delete local files; check the current provider conditions before choosing one.
+## Запуск локально
 
-Never commit the real `.env` or bot token.
+1. Python 3.11+ и установленный Tesseract OCR (английская модель; Instagram usernames обычно латиницей).
+2. Установить зависимости: `pip install -r requirements.txt`.
+3. Скопировать `.env.example` в `.env`.
+4. Создать Telegram-бота через BotFather и вставить токен в `BOT_TOKEN`.
+5. Узнать Telegram ID администратора через команду `/id`, указать в `ADMIN_ID`.
+6. Запустить `python bot.py`.
+
+## Docker
+
+Собрать образ и запускать с постоянным volume для `/app/data` и `/app/uploads`. Обязательно передать `BOT_TOKEN` и `ADMIN_ID` как секреты/переменные среды. Пример:
+
+```bash
+docker build -t matsuo-checker .
+docker run -d --restart unless-stopped -e BOT_TOKEN=... -e ADMIN_ID=... -v matsuo-data:/app/data -v matsuo-uploads:/app/uploads matsuo-checker
+```
+
+Не публикуйте токен в репозитории и не отправляйте его в открытый чат.
+
+## Важные ограничения
+
+- OCR — не официальный Instagram API и не гарантирует 100% точность. Текст может быть пропущен/ошибочно распознан из-за мелкого шрифта, обрезки, наложений или качества скриншота. Все отметки являются предварительными и требуют проверки администратором.
+- В текущем этапе OCR применяется к Like Chat. Проверка подписок пока сохраняет скриншоты и сведения об аккаунтах, но **не вычисляет взаимные/невзаимные подписки автоматически**.
+- Комментарии пока не распознаются, а итоговая недельная таблица по дням с подсчетом пропусков и ручным подтверждением ещё не готова. CSV архива экспортирует имеющиеся записи, не подменяя отсутствующие данные выдуманными.
+- Репозиторий на GitHub сам по себе не запускает бота. Для постоянной работы нужен хостинг с Python/Docker, секретами и постоянным диском. Бесплатные планы могут ограничивать время работы/объем ресурсов и не гарантируют круглосуточную работу.
