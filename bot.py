@@ -97,10 +97,19 @@ async def main():
         d=await s.get_data()
         if not d.get("check_id"): return await q.answer("Сначала создай недельную проверку Like Chat",show_alert=True)
         name=q.data[4:]
-        with connect() as c: did=c.execute("INSERT INTO days(check_id,name,date,status) VALUES(?,?,?,'active')",(d["check_id"],name,datetime.now().date().isoformat())).lastrowid
+        with connect() as c:
+            existing=c.execute("SELECT id,status FROM days WHERE check_id=? AND name=? ORDER BY id DESC LIMIT 1",(d["check_id"],name)).fetchone()
+            if existing:
+                did=existing["id"]
+                day_note="Этот день уже был создан — продолжаем добавлять посты в него."
+                if existing["status"]=="finished":
+                    c.execute("UPDATE days SET status='active' WHERE id=?",(did,))
+            else:
+                did=c.execute("INSERT INTO days(check_id,name,date,status) VALUES(?,?,?,'active')",(d["check_id"],name,datetime.now().date().isoformat())).lastrowid
+                day_note="День создан."
         await s.update_data(day_id=did,post_id=None)
         await s.set_state(Flow.like_author)
-        await q.message.answer(f"📅 {name}\nНапиши автора первого видео / поста (username или имя).")
+        await q.message.answer(f"📅 {name}\n{day_note}\nНапиши автора первого видео / поста (username или имя).")
         await q.answer()
     @dp.message(Flow.like_author)
     async def like_author(m,s):
@@ -193,8 +202,10 @@ async def main():
         with connect() as c:
             post=c.execute("SELECT p.id,d.check_id FROM posts p JOIN days d ON d.id=p.day_id WHERE p.id=?",(pid,)).fetchone()
             if not post: return await q.answer("Пост не найден",show_alert=True)
-            rows=c.execute("""SELECT r.id,r.nick,m.rest,r.liked FROM post_results r JOIN members m ON m.nick=r.nick
-                WHERE r.post_id=? AND m.check_id=? ORDER BY r.nick""",(pid,post["check_id"])).fetchall()
+            rows=c.execute("""SELECT r.id,r.nick,m.rest,r.liked FROM post_results r
+                JOIN posts p ON p.id=r.post_id JOIN days d ON d.id=p.day_id
+                JOIN members m ON m.check_id=d.check_id AND m.nick=r.nick
+                WHERE r.post_id=? AND d.check_id=? ORDER BY r.nick""",(pid,post["check_id"])).fetchall()
         if not rows: return await q.answer("Сначала нажми «Проверить пост» для OCR",show_alert=True)
         await q.message.answer("Ручная проверка: нажми на участника, чтобы переключить отметку лайка. Rest нельзя менять.",reply_markup=review_keyboard(pid,rows))
         await q.answer()
