@@ -298,14 +298,23 @@ async def main():
             await s.clear()
             await m.answer("Все участники пройдены. Проверка сохранена в архив. Итоговый отчет и автоматическая сверка добавляются в следующем компоненте.",reply_markup=home()); return
         p=people[idx]
-        await s.update_data(sub_person_id=p["id"],sub_nick=p["nick"])
+        await s.update_data(sub_person_id=p["id"],sub_nick=p["nick"],sub_list_type="following",shot_count=0)
         await s.set_state(Flow.sub_photos)
         await m.answer(f"Участник {idx+1}/{len(people)}: {p['nick']}\nИсточник подписок: @{p['source_account']}\nЦелевой аккаунт: @{p['target_account']} ({p['target_private']})\nПришли скриншоты списка подписок/подписчиков для этого участника. После загрузки нажми «Следующий участник».",reply_markup=kb([("➡️ Следующий участник","subnext"),("🏁 Завершить и сохранить","subfinish")]))
+    @dp.callback_query(F.data.startswith("subtype:"))
+    async def sub_set_type(q,s):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        mode=q.data.split(":")[1]
+        if mode not in ("following","followers"): return await q.answer("Неверный тип списка",show_alert=True)
+        await s.update_data(sub_list_type=mode)
+        await q.message.answer("Выбран "+mode+". Загружай соответствующие скриншоты.")
+        await q.answer("Режим выбран")
+
     @dp.message(Flow.sub_photos)
     async def sub_upload(m,s):
         if not is_admin(m.from_user.id): return
         d=await s.get_data()
-        if await save_file(m,s,"subperson",d["sub_person_id"]): return
+        if await save_file(m,s,"subperson_"+d.get("sub_list_type","following"),d["sub_person_id"]): return
         await m.answer("Пришли скриншот или нажми «Следующий участник».")
     @dp.callback_query(F.data=="subnext")
     async def subnext(q,s):
@@ -314,42 +323,37 @@ async def main():
     @dp.callback_query(F.data=="subfinish")
     async def subfinish(q,s):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        d=await s.get_data()
-        cid=d.get("sub_check_id")
+        d=await s.get_data(); cid=d.get("sub_check_id")
         if not cid: return await q.answer("Нет активной проверки",show_alert=True)
-        await q.message.answer("🔍 OCR подписок: обрабатываю загруженные скриншоты. Это предварительный поиск никнеймов, а не гарантированная проверка подписки.")
+        await q.message.answer("🔍 OCR Following и Followers: извлекаю username и сверяю целевые аккаунты автоматически. Результат OCR предварительный.")
         try:
             from ocr import read_image_text, extract_candidates
             with connect() as c:
                 people=c.execute("SELECT id,nick,source_account,target_account FROM sub_people WHERE check_id=? ORDER BY id",(cid,)).fetchall()
                 for person in people:
-                    shots=c.execute("SELECT path FROM screenshots WHERE parent_type='subperson' AND parent_id=? ORDER BY id",(person["id"],)).fetchall()
-                    text="\\n".join(await asyncio.gather(*[asyncio.to_thread(read_image_text,x["path"]) for x in shots])) if shots else ""
-                    candidates=extract_candidates(text)
+                    states={}; notes=[]
                     target=person["target_account"].lower().lstrip("@").strip()
-                    source=person["source_account"].lower().lstrip("@").strip()
-                    found=int(target in candidates or target in text.lower())
-                    status="OCR: целевой ник найден на скриншоте" if found else "OCR: целевой ник не найден; проверь вручную"
+                    for mode in ("following","followers"):
+                        shots=c.execute("SELECT path FROM screenshots WHERE parent_type=? AND parent_id=? ORDER BY id",("subperson_"+mode,person["id"])).fetchall()
+                        raw="\\n".join(await asyncio.gather(*[asyncio.to_thread(read_image_text,x["path"]) for x in shots])) if shots else ""
+                        candidates={x.lower().lstrip("@").strip() for x in extract_candidates(raw)}
+                        found=target in candidates or target in raw.lower()
+                        states[mode]="да" if found and shots else ("нет" if shots else "не загружено")
+                        if shots: notes.append(f"{mode}: {len(shots)} скриншотов, {len(candidates)} usernames OCR")
+                    mutual="да" if states["following"]=="да" and states["followers"]=="да" else ("нет" if states["following"]=="нет" or states["followers"]=="нет" else "не вычислено")
+                    note="Автоматическое OCR-сопоставление username; обязательно визуально проверить. "+"; ".join(notes)
                     c.execute("INSERT INTO sub_results(person_id,account,found_following,found_followers,mutual,non_mutual,note) VALUES(?,?,?,?,?,?,?)",
-                              (person["id"],source,"да" if found else "не найден","не проверено","не вычислено","не вычислено",status))
+                              (person["id"],person["source_account"],states["following"],states["followers"],mutual,"да" if mutual=="нет" else ("нет" if mutual=="да" else "не вычислено"),note))
         except Exception as exc:
             log.exception("Subscription OCR failed")
-            await q.message.answer(f"OCR подписок не выполнен: {exc}. Скриншоты и список участников сохранены; отчет покажет, что автоматическая сверка не завершена.")
+            await q.message.answer(f"OCR подписок не выполнен: {exc}. Список и скриншоты сохранены.")
         with connect() as c: c.execute("UPDATE checks SET status='finished' WHERE id=?",(cid,))
         await s.clear()
-        await q.message.answer("Проверка подписок сохранена. OCR — только подсказка. В архиве открой Excel и используй ручную сверку ниже.",reply_markup=home())
+        await q.message.answer("Сверка завершена. OCR может ошибаться на мелких или обрезанных скриншотах.",reply_markup=home())
         with connect() as c:
-            results=c.execute("""SELECT p.id,p.nick,p.target_account,r.found_following,r.note
-                FROM sub_people p LEFT JOIN sub_results r ON r.person_id=p.id
-                WHERE p.check_id=? ORDER BY p.id""",(cid,)).fetchall()
+            results=c.execute("SELECT p.id,p.nick,p.target_account,r.found_following,r.found_followers,r.mutual,r.note FROM sub_people p LEFT JOIN sub_results r ON r.person_id=p.id WHERE p.check_id=? ORDER BY p.id",(cid,)).fetchall()
         for row in results:
-            value=row["found_following"] or "не проверено"
-            await q.message.answer(
-                f"🔎 {row['nick']} → @{row['target_account']}\\nOCR: {value}\\n{row['note'] or ''}\\nИсправь статус после просмотра исходных скриншотов:",
-                reply_markup=kb([("✅ Подтверждаю: есть в списке","submark:"+str(row["id"])+":yes"),
-                                ("❌ Подтверждаю: нет в списке","submark:"+str(row["id"])+":no"),
-                                ("🟡 Оставить непроверенным","submark:"+str(row["id"])+":unknown")]))
-        await q.answer()
+            await q.message.answer(f"👤 {row['nick']} → @{row['target_account']}\\nFollowing: {row['found_following'] or 'не проверено'} | Followers: {row['found_followers'] or 'не проверено'}\\nВзаимность: {row['mutual'] or 'не вычислено'}\\n{row['note'] or ''}",reply_markup=kb([("✅ Подтверждаю: есть в списке","submark:"+str(row["id"])+":yes"),("❌ Подтверждаю: нет в списке","submark:"+str(row["id"])+":no"),("🟡 Оставить непроверенным","submark:"+str(row["id"])+":unknown")]))
         await q.answer()
 
     @dp.callback_query(F.data.startswith("submark:"))
