@@ -24,7 +24,7 @@ def make_report(db_path, check_id, kind="like"):
             for d in days:
                 values=con.execute("""SELECT COALESCE(SUM(r.liked),0) l,COALESCE(SUM(r.missed),0) m
                     FROM posts po LEFT JOIN post_results r ON r.post_id=po.id AND r.nick=?
-                    WHERE po.day_id=? AND po.status IN ('ocr_done','reviewed')""",(p["nick"],d["id"])).fetchone()
+                    WHERE po.day_id=? AND po.status='confirmed'""",(p["nick"],d["id"])).fetchone()
                 row.append("REST" if p["rest"] else f'{values["l"]} лайков / {values["m"]} пропусков')
                 likes+=values["l"]; misses+=values["m"]
             row.extend([likes if not p["rest"] else "—",misses if not p["rest"] else "—"]); ws2.append(row)
@@ -38,10 +38,10 @@ def make_report(db_path, check_id, kind="like"):
         for x in rows: ws3.append([x["name"],x["author"],x["status"],x["shots"],x["nick"],x["liked"],x["missed"],x["commented"],x["note"]])
     else:
         ws2=wb.create_sheet("Подписки")
-        ws2.append(["Участник","Источник аккаунта","Целевой аккаунт","Приватность","Скриншотов всего","Following: цель найдена?","Followers: цель найдена?","Взаимные","Невзаимные","Статус проверки / заметки"])
+        ws2.append(["Участник","Источник аккаунта","Целевой аккаунт","Приватность","Скриншотов всего","Following: цель найдена?","Followers: цель найдена?","Взаимные","Невзаимные","Статус подтверждения","Статус проверки / заметки"])
         rows=con.execute("""SELECT p.nick,p.source_account,p.target_account,p.target_private,
             (SELECT COUNT(*) FROM screenshots s WHERE s.parent_type IN ('subperson_following','subperson_followers') AND s.parent_id=p.id) shots,
-            r.found_following,r.found_followers,r.mutual,r.non_mutual,r.note
+            r.found_following,r.found_followers,r.mutual,r.non_mutual,CASE WHEN r.confirmed=1 THEN 'Подтверждено администратором' ELSE 'ОЖИДАЕТ ПОДТВЕРЖДЕНИЯ' END,r.note
             FROM sub_people p LEFT JOIN sub_results r ON r.person_id=p.id WHERE p.check_id=? ORDER BY p.id""",(check_id,)).fetchall()
         for x in rows: ws2.append(list(x))
     for sheet in wb.worksheets:
