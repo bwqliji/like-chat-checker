@@ -41,7 +41,7 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(wb["Сводка"]["A6"].value,"Постов ожидают подтверждения")
             self.assertEqual(wb["Сводка"]["B6"].value,1)
             self.assertEqual(summary["C2"].value,"1 лайков / 0 пропусков")
-            self.assertEqual(summary["C3"].value,"REST")
+            self.assertEqual(summary["C3"].value,"РЕСТ")
             detail=wb["Посты и доказательства"]
             statuses={detail.cell(row,3).value for row in range(2,detail.max_row+1)}
             self.assertIn("confirmed",statuses); self.assertIn("ocr_done",statuses)
