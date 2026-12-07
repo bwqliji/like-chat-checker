@@ -1,9 +1,11 @@
 """Create and restore a portable Matsuo Checker backup (SQLite + uploaded evidence)."""
 import argparse
 import sqlite3
+import tempfile
 import zipfile
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
 
 DEFAULT_DB = Path("data/checker.sqlite3")
 DEFAULT_UPLOADS = Path("uploads")
@@ -13,7 +15,6 @@ def create_backup(db_path: Path, uploads: Path, destination: Path) -> Path:
     if not db_path.is_file():
         raise FileNotFoundError(f"Database not found: {db_path}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    # Use SQLite's online backup API to avoid copying a live database mid-write.
     snapshot = destination.with_suffix(".sqlite.snapshot")
     try:
         with sqlite3.connect(db_path) as source, sqlite3.connect(snapshot) as target:
@@ -29,26 +30,53 @@ def create_backup(db_path: Path, uploads: Path, destination: Path) -> Path:
         snapshot.unlink(missing_ok=True)
 
 
+def _validate_archive(archive_path: Path, staging: Path) -> Path:
+    """Check ZIP paths and CRC, then validate the SQLite backup before touching target."""
+    with zipfile.ZipFile(archive_path) as archive:
+        names = archive.namelist()
+        if "data/checker.sqlite3" not in names:
+            raise ValueError("Backup archive did not contain data/checker.sqlite3")
+        for item in archive.infolist():
+            name = PurePosixPath(item.filename)
+            if name.is_absolute() or ".." in name.parts or "\\" in item.filename:
+                raise ValueError(f"Unsafe archive path: {item.filename}")
+        bad_member = archive.testzip()
+        if bad_member:
+            raise zipfile.BadZipFile(f"Corrupted archive member: {bad_member}")
+        archive.extractall(staging)
+    staged_db = staging / "data" / "checker.sqlite3"
+    if not staged_db.is_file():
+        raise ValueError("Backup archive did not contain a valid database file")
+    try:
+        with sqlite3.connect(staged_db) as con:
+            result = con.execute("PRAGMA integrity_check").fetchone()[0]
+    except sqlite3.DatabaseError as exc:
+        raise sqlite3.DatabaseError("Backup contains an invalid SQLite database") from exc
+    if result != "ok":
+        raise sqlite3.DatabaseError(f"Backup database failed integrity check: {result}")
+    return staged_db
+
+
 def restore_backup(archive_path: Path, target_dir: Path, overwrite: bool = False) -> None:
     target_dir = target_dir.resolve()
-    target_db = target_dir / "data/checker.sqlite3"
+    target_db = target_dir / "data" / "checker.sqlite3"
     target_uploads = target_dir / "uploads"
     if not archive_path.is_file():
         raise FileNotFoundError(f"Backup not found: {archive_path}")
     if not overwrite and (target_db.exists() or target_uploads.exists()):
         raise FileExistsError("Target data already exists. Use --overwrite only after making a separate backup.")
-    with zipfile.ZipFile(archive_path) as archive:
-        for item in archive.infolist():
-            output = (target_dir / item.filename).resolve()
-            if output != target_dir and target_dir not in output.parents:
-                raise ValueError(f"Unsafe archive path: {item.filename}")
-        archive.extractall(target_dir)
-    if not target_db.exists():
-        raise ValueError("Backup archive did not contain data/checker.sqlite3")
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="matsuo-restore-check-", dir=target_dir) as temp:
+        staging = Path(temp)
+        _validate_archive(archive_path, staging)
+        # All archive and DB validation is complete before writing into the target.
+        with zipfile.ZipFile(archive_path) as archive:
+            archive.extractall(target_dir)
     with sqlite3.connect(target_db) as con:
         result = con.execute("PRAGMA integrity_check").fetchone()[0]
-        if result != "ok":
-            raise sqlite3.DatabaseError(f"Restored database failed integrity check: {result}")
+    if result != "ok":
+        raise sqlite3.DatabaseError(f"Restored database failed integrity check: {result}")
 
 
 def main():
