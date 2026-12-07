@@ -171,7 +171,7 @@ async def main():
         if absent: lines.append("⚠️ Не найдены (проверь вручную): "+", ".join(absent[:60]))
         if uncertain: lines.append("🟡 Возможные OCR-ошибки: "+", ".join(f"{n}≈{v}" for n,v in list(uncertain.items())[:30]))
         lines.append("Важно: OCR может ошибаться. Результат сохранён как предварительный, исходные скриншоты доступны в архиве.")
-        await q.message.answer("\n".join(lines),reply_markup=kb([("📝 Проверить/исправить отметки","review:"+str(d["post_id"])),("➕ Следующий пост","nextpost"),("✅ Завершить день","finishday")]))
+        await q.message.answer("\n".join(lines),reply_markup=kb([("📝 Проверить/исправить отметки","review:"+str(d["post_id"])),("🔐 Подтвердить пост","confirmpost:"+str(d["post_id"])),("➕ Следующий пост","nextpost"),("✅ Завершить день","finishday")]))
         await q.answer()
 
     def review_keyboard(post_id, roster):
@@ -223,6 +223,17 @@ async def main():
         await q.message.answer("Ручная проверка поста завершена. Итоговый отчёт будет учитывать исправленные отметки.")
         await q.answer()
 
+    @dp.callback_query(F.data.startswith("confirmpost:"))
+    async def confirm_post(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        pid=int(q.data.split(":")[1])
+        with connect() as c:
+            row=c.execute("SELECT status FROM posts WHERE id=?",(pid,)).fetchone()
+            if not row or row["status"] not in ("ocr_done","reviewed","confirmed"): return await q.answer("Сначала проверь пост",show_alert=True)
+            c.execute("UPDATE posts SET status='confirmed' WHERE id=?",(pid,))
+        await q.message.answer("Результат поста подтверждён администратором и будет учитываться в отчёте.")
+        await q.answer("Подтверждено")
+
     @dp.callback_query(F.data=="nextpost")
     async def nextpost(q,s):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
@@ -247,7 +258,9 @@ async def main():
             people=c.execute("SELECT nick,rest FROM members WHERE check_id=? ORDER BY nick",(cid,)).fetchall()
             dayrows=c.execute("SELECT id,name FROM days WHERE check_id=? ORDER BY id",(cid,)).fetchall()
             report=["📊 Итог Like Chat — результаты OCR + ручные исправления"]
-            report.append("Лайки считаются по подтверждённым/сохранённым отметкам; пропуски только по постам, которые были проверены.")
+            unconfirmed=c.execute("SELECT COUNT(*) FROM posts p JOIN days d ON d.id=p.day_id WHERE d.check_id=? AND p.status!='confirmed'",(cid,)).fetchone()[0]
+            report.append("В отчёт входят только подтверждённые администратором посты. Неподтверждённые OCR не считаются пропусками.")
+            if unconfirmed: report.append(f"🟡 {unconfirmed} постов не подтверждены и исключены из итоговых подсчётов.")
             for person in people:
                 if person["rest"]:
                     report.append(f"• {person['nick']} — Rest, не считается отсутствием")
@@ -257,7 +270,7 @@ async def main():
                     vals=c.execute("""SELECT COUNT(DISTINCT p.id) checked,
                         COALESCE(SUM(r.liked),0) likes,COALESCE(SUM(r.missed),0) misses
                         FROM posts p LEFT JOIN post_results r ON r.post_id=p.id AND r.nick=?
-                        WHERE p.day_id=? AND p.status IN ('ocr_done','reviewed')""",(person["nick"],day["id"])).fetchone()
+                        WHERE p.day_id=? AND p.status='confirmed'""",(person["nick"],day["id"])).fetchone()
                     checked=vals["checked"] or 0; likes=vals["likes"] or 0; misses=vals["misses"] or 0
                     total_like+=likes; total_miss+=misses; total_posts+=checked
                     parts.append(f"{day['name'][:3]}: {likes}/{checked} лайков, пропусков {misses}")
