@@ -13,7 +13,17 @@ def make_report(db_path, check_id, kind="like"):
     ws.append(["MATSUO CHECKER — ПРЕДВАРИТЕЛЬНЫЙ ОТЧЁТ"])
     ws.append(["Проверка",check["label"]]); ws.append(["Статус",check["status"]])
     ws.append(["Важно","OCR-результаты предварительные; спорные совпадения требуют ручного подтверждения."])
-    ws.freeze_panes="A5"
+    if kind=="like":
+        confirmed=con.execute("SELECT COUNT(*) FROM posts p JOIN days d ON d.id=p.day_id WHERE d.check_id=? AND p.status='confirmed'",(check_id,)).fetchone()[0]
+        pending=con.execute("SELECT COUNT(*) FROM posts p JOIN days d ON d.id=p.day_id WHERE d.check_id=? AND p.status!='confirmed'",(check_id,)).fetchone()[0]
+        ws.append(["Постов подтверждено администратором",confirmed])
+        ws.append(["Постов ожидают подтверждения",pending])
+    else:
+        confirmed=con.execute("SELECT COUNT(*) FROM sub_results r JOIN sub_people p ON p.id=r.person_id WHERE p.check_id=? AND r.confirmed=1",(check_id,)).fetchone()[0]
+        pending=con.execute("SELECT COUNT(*) FROM sub_people p LEFT JOIN sub_results r ON r.person_id=p.id WHERE p.check_id=? AND COALESCE(r.confirmed,0)=0",(check_id,)).fetchone()[0]
+        ws.append(["Участников подтверждено администратором",confirmed])
+        ws.append(["Участников ожидают подтверждения",pending])
+    ws.freeze_panes="A7"
     if kind=="like":
         people=con.execute("SELECT nick,rest FROM members WHERE check_id=? ORDER BY nick",(check_id,)).fetchall()
         days=con.execute("SELECT id,name,date FROM days WHERE check_id=? ORDER BY id",(check_id,)).fetchall()
