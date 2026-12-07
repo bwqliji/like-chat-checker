@@ -75,6 +75,9 @@ async def main():
             await m.answer("Создаю резервную копию базы и всех сохранённых скриншотов…")
             from backup import create_backup
             await asyncio.to_thread(create_backup,DB,FILES,archive_path)
+            size_mb=archive_path.stat().st_size/(1024*1024)
+            if size_mb>49:
+                return await m.answer(f"Архив слишком большой для отправки ботом ({size_mb:.1f} МБ). Он создан на сервере: {archive_path.name}. Скачай его через панель хостинга или уменьши размер архива.")
             await m.answer_document(FSInputFile(archive_path,filename=archive_path.name),
                 caption="Резервная копия Matsuo Checker. Сохрани файл отдельно от сервера — он содержит архив проверок и исходные скриншоты.")
         except Exception as exc:
