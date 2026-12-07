@@ -63,16 +63,14 @@ class ReportTests(unittest.TestCase):
             con.commit(); con.close()
             data=make_report(str(db),2,"subs")
             wb=load_workbook(BytesIO(data),data_only=True)
-            sheet=wb["Подписки"]
+            sheet=wb["Подписки по парам"]
             self.assertEqual(wb["Сводка"]["A5"].value,"Аккаунтов проверено и подтверждено")
             self.assertEqual(wb["Сводка"]["B5"].value,2)
             self.assertEqual(wb["Сводка"]["A6"].value,"Аккаунтов ожидают подтверждения")
             self.assertEqual(wb["Сводка"]["B6"].value,2)
-            self.assertEqual(sheet["J2"].value,"ОЖИДАЕТ ПОДТВЕРЖДЕНИЯ")
-            self.assertEqual(sheet["J3"].value,"Подтверждено администратором")
-            pairs=wb["Подписки по парам"]
-            self.assertEqual(pairs["B2"].value,"source_a")
-            self.assertEqual(pairs["E2"].value,"да")
+            self.assertEqual(sheet["B2"].value,"source_a")
+            self.assertEqual(sheet["F2"].value,"да")
+            self.assertEqual(sheet["G2"].value,"Подтверждено администратором")
 
     def test_rest_periods_are_shown_and_excluded_from_day_totals(self):
         with tempfile.TemporaryDirectory() as td:
