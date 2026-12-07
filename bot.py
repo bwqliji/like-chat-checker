@@ -1,4 +1,4 @@
-import asyncio, csv, io, logging, os, sqlite3, zipfile
+import asyncio, csv, io, logging, os, sqlite3, zipfile, shutil, subprocess
 from datetime import datetime
 from pathlib import Path
 from aiogram import Bot, Dispatcher, F
@@ -65,6 +65,30 @@ async def main():
         else: await m.answer("Бот закрытый. Доступ только администратору.")
     @dp.message(Command("id"))
     async def getid(m): await m.answer(f"Твой Telegram ID: {m.from_user.id}")
+
+    @dp.message(Command("status"))
+    async def admin_status(m):
+        if not is_admin(m.from_user.id):
+            return await m.answer("Доступ только администратору.")
+        try:
+            with connect() as c:
+                integrity=c.execute("PRAGMA integrity_check").fetchone()[0]
+                checks=c.execute("SELECT COUNT(*) FROM checks").fetchone()[0]
+                shots=c.execute("SELECT COUNT(*) FROM screenshots").fetchone()[0]
+            disk=shutil.disk_usage(DB.parent)
+            try:
+                ocr=subprocess.run(["tesseract","--version"],capture_output=True,text=True,timeout=5)
+                ocr_status="доступен" if ocr.returncode==0 else "не найден"
+            except (OSError,subprocess.TimeoutExpired):
+                ocr_status="не найден"
+            text=(f"🩺 Matsuo Checker — статус\\nБаза данных: {integrity}\\n"
+                  f"Архивных проверок: {checks}\\nСохранённых скриншотов: {shots}\\n"
+                  f"OCR Tesseract: {ocr_status}\\nСвободно на диске: {disk.free // (1024**3)} ГБ")
+            await m.answer(text)
+        except Exception as exc:
+            log.exception("Status command failed")
+            await m.answer(f"Не удалось получить статус: {exc}")
+
     @dp.callback_query(F.data=="home")
     async def gohome(q): await q.message.answer("Выбери модуль:",reply_markup=home()); await q.answer()
 
