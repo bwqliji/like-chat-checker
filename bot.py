@@ -553,17 +553,19 @@ async def main():
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
         d=await state.get_data(); cid=d.get("sub_check_id")
         if not cid: return await q.answer("Нет активной проверки",show_alert=True)
+        with connect() as c:
+            people=c.execute("SELECT id,nick,source_account,target_account FROM sub_people WHERE check_id=? ORDER BY id",(cid,)).fetchall()
+            missing=[]
+            for person in people:
+                for role in ("source","target"):
+                    n=c.execute("SELECT COUNT(*) FROM screenshots WHERE parent_type=? AND parent_id=?",("subperson_"+role,person["id"])).fetchone()[0]
+                    if not n: missing.append(f"{person['nick']} ({role})")
+        if missing: return await q.answer("Не загружены скриншоты Following для: "+", ".join(missing[:8]),show_alert=True)
         await q.message.answer("🔍 Проверяю Following обоих аккаунтов каждого участника. Для каждого списка ищу аккаунты для сбора подписок остальных участников. OCR-результаты предварительные.")
+        await q.answer("Запускаю OCR")
         try:
             from ocr import read_image_text, extract_candidates
             with connect() as c:
-                people=c.execute("SELECT id,nick,source_account,target_account FROM sub_people WHERE check_id=? ORDER BY id",(cid,)).fetchall()
-                missing=[]
-                for person in people:
-                    for role in ("source","target"):
-                        n=c.execute("SELECT COUNT(*) FROM screenshots WHERE parent_type=? AND parent_id=?",("subperson_"+role,person["id"])).fetchone()[0]
-                        if not n: missing.append(f"{person['nick']} ({role})")
-                if missing: return await q.answer("Не загружены скриншоты Following для: "+", ".join(missing[:8]),show_alert=True)
                 c.execute("DELETE FROM sub_pair_results WHERE person_id IN (SELECT id FROM sub_people WHERE check_id=?)",(cid,))
                 for person in people:
                     targets=[x for x in people if x["id"]!=person["id"]]
