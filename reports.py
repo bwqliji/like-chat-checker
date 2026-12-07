@@ -18,6 +18,10 @@ def make_report(db_path, check_id, kind="like"):
         pending=con.execute("SELECT COUNT(*) FROM posts p JOIN days d ON d.id=p.day_id WHERE d.check_id=? AND p.status!='confirmed'",(check_id,)).fetchone()[0]
         ws.append(["Постов подтверждено администратором",confirmed])
         ws.append(["Постов ожидают подтверждения",pending])
+        rest_people=con.execute("SELECT COUNT(DISTINCT member_id) FROM rest_periods WHERE check_id=?",(check_id,)).fetchone()[0]
+        rest_count=con.execute("SELECT COUNT(*) FROM rest_periods WHERE check_id=?",(check_id,)).fetchone()[0]
+        ws.append(["Участников с периодами РЕСТА",rest_people])
+        ws.append(["Периодов РЕСТА",rest_count])
     else:
         confirmed=con.execute("SELECT COUNT(*) FROM sub_results r JOIN sub_people p ON p.id=r.person_id WHERE p.check_id=? AND r.confirmed=1",(check_id,)).fetchone()[0]
         pending=con.execute("SELECT COUNT(*) FROM sub_people p LEFT JOIN sub_results r ON r.person_id=p.id WHERE p.check_id=? AND COALESCE(r.confirmed,0)=0",(check_id,)).fetchone()[0]
