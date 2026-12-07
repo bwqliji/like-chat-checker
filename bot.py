@@ -296,7 +296,7 @@ async def main():
         idx=d.get("sub_index",0)
         if idx>=len(people):
             await s.clear()
-            await m.answer("Все участники пройдены. Проверка сохранена в архив. Итоговый отчет и автоматическая сверка добавляются в следующем компоненте.",reply_markup=home()); return
+            await m.answer("Все участники пройдены. Проверка сохранена в архив. OCR и автоматическое сравнение Following/Followers запускаются при завершении.",reply_markup=home()); return
         p=people[idx]
         await s.update_data(sub_person_id=p["id"],sub_nick=p["nick"],sub_list_type="following",shot_count=0)
         await s.set_state(Flow.sub_photos)
