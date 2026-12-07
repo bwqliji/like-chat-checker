@@ -42,6 +42,9 @@ def init_db():
     with connect() as c:
         cols={row[1] for row in c.execute("PRAGMA table_info(sub_results)")}
         if "confirmed" not in cols: c.execute("ALTER TABLE sub_results ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0")
+        # Keep one latest result per participant; old versions may have been duplicated by repeated OCR.
+        c.execute("DELETE FROM sub_results WHERE id NOT IN (SELECT MAX(id) FROM sub_results GROUP BY person_id)")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sub_results_person ON sub_results(person_id)")
 def is_admin(uid): return ADMIN_ID != 0 and uid==ADMIN_ID
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=a,callback_data=b)] for a,b in rows])
 def home(): return kb([("❤️ Like Chat","like"),("🔁 Chat Subscriptions","subs"),("🗃 Архив проверок","archive")])
@@ -358,6 +361,8 @@ async def main():
                         if shots: notes.append(f"{mode}: {len(shots)} скриншотов, {len(candidates)} usernames OCR")
                     mutual="да" if states["following"]=="да" and states["followers"]=="да" else ("нет" if states["following"]=="нет" or states["followers"]=="нет" else "не вычислено")
                     note="Автоматическое OCR-сопоставление username; обязательно визуально проверить. "+"; ".join(notes)
+                    # Re-running OCR replaces the participant's previous unconfirmed result instead of duplicating archive rows.
+                    c.execute("DELETE FROM sub_results WHERE person_id=?",(person["id"],))
                     c.execute("INSERT INTO sub_results(person_id,account,found_following,found_followers,mutual,non_mutual,note) VALUES(?,?,?,?,?,?,?)",
                               (person["id"],person["source_account"],states["following"],states["followers"],mutual,"да" if mutual=="нет" else ("нет" if mutual=="да" else "не вычислено"),note))
         except Exception as exc:
