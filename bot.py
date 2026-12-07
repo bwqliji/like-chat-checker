@@ -6,7 +6,7 @@ from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile, FSInputFile
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -75,8 +75,7 @@ async def main():
             await m.answer("Создаю резервную копию базы и всех сохранённых скриншотов…")
             from backup import create_backup
             await asyncio.to_thread(create_backup,DB,FILES,archive_path)
-            data=await asyncio.to_thread(archive_path.read_bytes)
-            await m.answer_document(BufferedInputFile(data,filename=archive_path.name),
+            await m.answer_document(FSInputFile(archive_path,filename=archive_path.name),
                 caption="Резервная копия Matsuo Checker. Сохрани файл отдельно от сервера — он содержит архив проверок и исходные скриншоты.")
         except Exception as exc:
             log.exception("Admin backup failed")
