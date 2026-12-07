@@ -146,7 +146,7 @@ async def main():
             texts=[]
             for shot in shots:
                 texts.append(await asyncio.to_thread(read_image_text,shot["path"]))
-            recognized="\\n".join(texts)
+            recognized="\n".join(texts)
             matched, uncertain=match_roster(recognized,roster_names)
         except Exception as exc:
             log.exception("OCR failed")
@@ -168,7 +168,7 @@ async def main():
         if absent: lines.append("⚠️ Не найдены (проверь вручную): "+", ".join(absent[:60]))
         if uncertain: lines.append("🟡 Возможные OCR-ошибки: "+", ".join(f"{n}≈{v}" for n,v in list(uncertain.items())[:30]))
         lines.append("Важно: OCR может ошибаться. Результат сохранён как предварительный, исходные скриншоты доступны в архиве.")
-        await q.message.answer("\\n".join(lines),reply_markup=post_kb())
+        await q.message.answer("\n".join(lines),reply_markup=post_kb())
         await q.answer()
     @dp.callback_query(F.data=="nextpost")
     async def nextpost(q,s):
@@ -222,7 +222,7 @@ async def main():
             report.append(f"• {person['nick']} — {total_like} лайков, {total_miss} пропусков")
             if parts: report.append("  "+"; ".join(parts))
         await s.clear()
-        await q.message.answer("\\n".join(report)[:4000],reply_markup=home())
+        await q.message.answer("\n".join(report)[:4000],reply_markup=home())
         await q.message.answer("Неделя закрыта и сохранена в архив. Это предварительный OCR-отчёт: пропуски считаются по постам с результатом OCR, а не по подтвержденной ручной проверке.")
         await q.answer()
 
