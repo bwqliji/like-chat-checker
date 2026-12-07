@@ -445,7 +445,7 @@ async def main():
             else:
                 w.writerow(["check_id","week","participant","source_account","target_account","target_private","checked_screenshots","following","followers","mutual","non_mutual","notes"])
                 rows=c.execute("""SELECT ch.id,ch.label,sp.nick,sp.source_account,sp.target_account,sp.target_private,
-                (SELECT COUNT(*) FROM screenshots ss WHERE ss.parent_type='subperson' AND ss.parent_id=sp.id),
+                (SELECT COUNT(*) FROM screenshots ss WHERE ss.parent_type IN ('subperson_following','subperson_followers') AND ss.parent_id=sp.id),
                 sr.found_following,sr.found_followers,sr.mutual,sr.non_mutual,sr.note
                 FROM checks ch LEFT JOIN sub_people sp ON sp.check_id=ch.id LEFT JOIN sub_results sr ON sr.person_id=sp.id
                 WHERE ch.kind='subs' ORDER BY ch.id,sp.id""").fetchall()
