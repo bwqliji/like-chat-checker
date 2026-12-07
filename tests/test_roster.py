@@ -3,10 +3,14 @@ from roster import parse_like_roster, parse_subscription_roster
 
 
 class RosterTests(unittest.TestCase):
-    def test_like_roster_accepts_rest_and_at_prefix(self):
-        self.assertEqual(parse_like_roster("@Alice\nBob — rest\nCarol - REST"), [
-            ("Alice", 0), ("Bob", 1), ("Carol", 1)
+    def test_like_roster_accepts_at_prefix_without_rest_marker(self):
+        self.assertEqual(parse_like_roster("@Alice\nBob\nCarol"), [
+            ("Alice", 0), ("Bob", 0), ("Carol", 0)
         ])
+
+    def test_like_roster_rejects_rest_marker_at_creation(self):
+        with self.assertRaisesRegex(ValueError, "РЕСТ не указывается"):
+            parse_like_roster("Alice\nBob — rest")
 
     def test_like_roster_rejects_duplicate_case_insensitive_nicks(self):
         with self.assertRaisesRegex(ValueError, "повторный ник"):
