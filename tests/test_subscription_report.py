@@ -18,7 +18,7 @@ class SubscriptionReportTests(unittest.TestCase):
             CREATE TABLE sub_results(id INTEGER PRIMARY KEY,person_id INTEGER,account TEXT,found_following TEXT,found_followers TEXT,mutual TEXT,non_mutual TEXT,note TEXT,confirmed INTEGER DEFAULT 0);
             INSERT INTO checks VALUES(1,'subs','Subscriptions week','finished','today');
             INSERT INTO sub_people VALUES(1,1,'alice','alice_src','target_user','open');
-            INSERT INTO sub_results VALUES(1,1,'alice_src','да','не проверено','не вычислено','не вычислено','Подтверждено администратором');
+            INSERT INTO sub_results VALUES(1,1,'alice_src','да','не проверено','не вычислено','не вычислено','Подтверждено администратором',1);
             """)
             c.commit(); c.close()
             data=make_report(str(db),1,"subs")
