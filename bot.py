@@ -286,8 +286,25 @@ async def main():
         with connect() as c: rows=c.execute("SELECT id,label,status,created FROM checks WHERE kind=? ORDER BY id DESC",(kind,)).fetchall()
         text=("Архив Like Chat:\n" if kind=="like" else "Архив подписок:\n")
         text+="\n".join(f"#{r['id']} • {r['label']} • {r['status']}" for r in rows) or "Архив пока пуст."
-        await q.message.answer(text[:4000],reply_markup=kb([("📥 Скачать CSV-архив","export:"+kind),("⬅️ Назад","archive")]))
+        await q.message.answer(text[:4000],reply_markup=kb([("📊 Excel-отчёт последней проверки","report:"+kind),("📥 Скачать CSV-архив","export:"+kind),("⬅️ Назад","archive")]))
         await q.answer()
+    @dp.callback_query(F.data.startswith("report:"))
+    async def report_export(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        kind=q.data.split(":")[1]
+        with connect() as c:
+            row=c.execute("SELECT id,label FROM checks WHERE kind=? ORDER BY id DESC LIMIT 1",(kind,)).fetchone()
+        if not row: return await q.answer("В архиве пока нет проверок",show_alert=True)
+        try:
+            from reports import make_report
+            data=await asyncio.to_thread(make_report,str(DB),row["id"],kind)
+            filename=f"matsuo_{kind}_check_{row['id']}.xlsx"
+            await q.message.answer_document(BufferedInputFile(data,filename=filename),caption=f"Excel-отчёт: {row['label']}\\nДанные сохранены из базы. OCR-результаты предварительные.")
+        except Exception as exc:
+            log.exception("Excel report generation failed")
+            await q.message.answer(f"Не удалось собрать Excel-отчёт: {exc}")
+        await q.answer()
+
     @dp.callback_query(F.data.startswith("export:"))
     async def export(q):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
