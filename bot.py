@@ -553,10 +553,10 @@ async def main():
                 LEFT JOIN members m ON m.check_id=ch.id LEFT JOIN post_results r ON r.post_id=p.id
                 WHERE ch.kind='like' ORDER BY ch.id,d.id,p.id,m.id""").fetchall()
             else:
-                w.writerow(["check_id","week","participant","source_account","target_account","target_private","checked_screenshots","following","followers","mutual","non_mutual","notes"])
+                w.writerow(["check_id","week","participant","source_account","target_account","target_private","checked_screenshots","following","followers","mutual","non_mutual","admin_confirmed","notes"])
                 rows=c.execute("""SELECT ch.id,ch.label,sp.nick,sp.source_account,sp.target_account,sp.target_private,
                 (SELECT COUNT(*) FROM screenshots ss WHERE ss.parent_type IN ('subperson_following','subperson_followers') AND ss.parent_id=sp.id),
-                sr.found_following,sr.found_followers,sr.mutual,sr.non_mutual,sr.note
+                sr.found_following,sr.found_followers,sr.mutual,sr.non_mutual,CASE WHEN sr.confirmed=1 THEN 'да' ELSE 'нет' END,sr.note
                 FROM checks ch LEFT JOIN sub_people sp ON sp.check_id=ch.id LEFT JOIN sub_results sr ON sr.person_id=sp.id
                 WHERE ch.kind='subs' ORDER BY ch.id,sp.id""").fetchall()
             for r in rows: w.writerow(list(r))
