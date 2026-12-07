@@ -1,0 +1,17 @@
+services:
+  matsuo-checker:
+    build: .
+    container_name: matsuo-like-chat-checker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_PATH: /app/data/checker.sqlite3
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - matsuo_data:/app/data
+      - matsuo_uploads:/app/uploads
+
+volumes:
+  matsuo_data:
+  matsuo_uploads:
