@@ -21,6 +21,7 @@ log=logging.getLogger("matsuo-checker")
 class Flow(StatesGroup):
     like_roster=State(); like_author=State(); like_photos=State()
     sub_roster=State(); sub_person=State(); sub_photos=State()
+    review=State()
 
 def connect():
     c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; return c
@@ -35,6 +36,8 @@ def init_db():
         CREATE TABLE IF NOT EXISTS post_results(id INTEGER PRIMARY KEY,post_id INTEGER,nick TEXT,liked INTEGER DEFAULT 0,commented INTEGER DEFAULT 0,missed INTEGER DEFAULT 0,note TEXT);
         CREATE TABLE IF NOT EXISTS sub_people(id INTEGER PRIMARY KEY,check_id INTEGER,nick TEXT,source_account TEXT,target_account TEXT,target_private TEXT);
         CREATE TABLE IF NOT EXISTS sub_results(id INTEGER PRIMARY KEY,person_id INTEGER,account TEXT,found_following TEXT,found_followers TEXT,mutual TEXT,non_mutual TEXT,note TEXT);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_post_results_post_nick ON post_results(post_id,nick);
+        CREATE TABLE IF NOT EXISTS review_log(id INTEGER PRIMARY KEY,post_id INTEGER,nick TEXT,old_liked INTEGER,new_liked INTEGER,admin_id INTEGER,created TEXT);
         """)
 def is_admin(uid): return ADMIN_ID != 0 and uid==ADMIN_ID
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=a,callback_data=b)] for a,b in rows])
@@ -168,8 +171,58 @@ async def main():
         if absent: lines.append("⚠️ Не найдены (проверь вручную): "+", ".join(absent[:60]))
         if uncertain: lines.append("🟡 Возможные OCR-ошибки: "+", ".join(f"{n}≈{v}" for n,v in list(uncertain.items())[:30]))
         lines.append("Важно: OCR может ошибаться. Результат сохранён как предварительный, исходные скриншоты доступны в архиве.")
-        await q.message.answer("\n".join(lines),reply_markup=post_kb())
+        await q.message.answer("\n".join(lines),reply_markup=kb([("📝 Проверить/исправить отметки","review:"+str(d["post_id"])),("➕ Следующий пост","nextpost"),("✅ Завершить день","finishday")]))
         await q.answer()
+
+    def review_keyboard(post_id, roster):
+        buttons=[]
+        for r in roster:
+            mark="Rest" if r["rest"] else ("❤️" if r["liked"] else "❌")
+            buttons.append((f"{mark} {r['nick']} — переключить","toggle:"+str(post_id)+":"+str(r["id"])))
+        buttons.append(("✅ Закончить ручную проверку","reviewdone:"+str(post_id)))
+        return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=a,callback_data=b)] for a,b in buttons])
+
+    @dp.callback_query(F.data.startswith("review:"))
+    async def review_post(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        pid=int(q.data.split(":")[1])
+        with connect() as c:
+            post=c.execute("SELECT p.id,d.check_id FROM posts p JOIN days d ON d.id=p.day_id WHERE p.id=?",(pid,)).fetchone()
+            if not post: return await q.answer("Пост не найден",show_alert=True)
+            rows=c.execute("""SELECT r.id,r.nick,m.rest,r.liked FROM post_results r JOIN members m ON m.nick=r.nick
+                WHERE r.post_id=? AND m.check_id=? ORDER BY r.nick""",(pid,post["check_id"])).fetchall()
+        if not rows: return await q.answer("Сначала нажми «Проверить пост» для OCR",show_alert=True)
+        await q.message.answer("Ручная проверка: нажми на участника, чтобы переключить отметку лайка. Rest нельзя менять.",reply_markup=review_keyboard(pid,rows))
+        await q.answer()
+
+    @dp.callback_query(F.data.startswith("toggle:"))
+    async def review_toggle(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        _,pid,rid=q.data.split(":"); pid=int(pid); rid=int(rid)
+        with connect() as c:
+            row=c.execute("""SELECT r.id,r.post_id,r.nick,r.liked,m.rest FROM post_results r JOIN members m ON m.nick=r.nick
+                JOIN posts p ON p.id=r.post_id JOIN days d ON d.id=p.day_id AND d.check_id=m.check_id
+                WHERE r.id=? AND r.post_id=?""",(rid,pid)).fetchone()
+            if not row: return await q.answer("Отметка не найдена",show_alert=True)
+            if row["rest"]: return await q.answer("Rest не участвует в подсчёте",show_alert=True)
+            new=0 if row["liked"] else 1
+            missed=0 if new else 1
+            c.execute("UPDATE post_results SET liked=?,missed=?,note='Подтверждено администратором' WHERE id=?",(new,missed,rid))
+            c.execute("INSERT INTO review_log(post_id,nick,old_liked,new_liked,admin_id,created) VALUES(?,?,?,?,?,?)",(pid,row["nick"],row["liked"],new,q.from_user.id,datetime.now().isoformat()))
+            rows=c.execute("""SELECT r.id,r.nick,m.rest,r.liked FROM post_results r JOIN members m ON m.nick=r.nick
+                JOIN posts p ON p.id=r.post_id JOIN days d ON d.id=p.day_id AND d.check_id=m.check_id
+                WHERE r.post_id=? ORDER BY r.nick""",(pid,)).fetchall()
+        await q.message.edit_reply_markup(reply_markup=review_keyboard(pid,rows))
+        await q.answer(f"{row['nick']}: {'лайк есть' if new else 'лайка нет'}")
+
+    @dp.callback_query(F.data.startswith("reviewdone:"))
+    async def review_done(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        pid=int(q.data.split(":")[1])
+        with connect() as c: c.execute("UPDATE posts SET status='reviewed' WHERE id=?",(pid,))
+        await q.message.answer("Ручная проверка поста завершена. Итоговый отчёт будет учитывать исправленные отметки.")
+        await q.answer()
+
     @dp.callback_query(F.data=="nextpost")
     async def nextpost(q,s):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
