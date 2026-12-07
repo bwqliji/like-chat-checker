@@ -30,7 +30,7 @@ class ReportTests(unittest.TestCase):
 
     def test_missing_check_fails_cleanly(self):
         with tempfile.TemporaryDirectory() as td:
-            db=Path(td)/"test.sqlite"; sqlite3.connect(db).close()
+            db=Path(td)/"test.sqlite"; con=sqlite3.connect(db); con.execute("CREATE TABLE checks(id INTEGER PRIMARY KEY,kind TEXT,label TEXT,status TEXT,created TEXT)"); con.commit(); con.close()
             with self.assertRaises(ValueError): make_report(str(db),999,"like")
 
 if __name__=="__main__": unittest.main()
