@@ -325,7 +325,31 @@ async def main():
     @dp.callback_query(F.data=="subfinish")
     async def subfinish(q,s):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        await s.clear(); await q.message.answer("Проверка подписок сохранена. Открой архив для истории.",reply_markup=home()); await q.answer()
+        d=await s.get_data()
+        cid=d.get("sub_check_id")
+        if not cid: return await q.answer("Нет активной проверки",show_alert=True)
+        await q.message.answer("🔍 OCR подписок: обрабатываю загруженные скриншоты. Это предварительный поиск никнеймов, а не гарантированная проверка подписки.")
+        try:
+            from ocr import read_image_text, extract_candidates
+            with connect() as c:
+                people=c.execute("SELECT id,nick,source_account,target_account FROM sub_people WHERE check_id=? ORDER BY id",(cid,)).fetchall()
+                for person in people:
+                    shots=c.execute("SELECT path FROM screenshots WHERE parent_type='subperson' AND parent_id=? ORDER BY id",(person["id"],)).fetchall()
+                    text="\\n".join(await asyncio.gather(*[asyncio.to_thread(read_image_text,x["path"]) for x in shots])) if shots else ""
+                    candidates=extract_candidates(text)
+                    target=person["target_account"].lower().lstrip("@").strip()
+                    source=person["source_account"].lower().lstrip("@").strip()
+                    found=int(target in candidates or target in text.lower())
+                    status="OCR: целевой ник найден на скриншоте" if found else "OCR: целевой ник не найден; проверь вручную"
+                    c.execute("INSERT INTO sub_results(person_id,account,found_following,found_followers,mutual,non_mutual,note) VALUES(?,?,?,?,?,?,?)",
+                              (person["id"],source,"да" if found else "не найден","не проверено","не вычислено","не вычислено",status))
+        except Exception as exc:
+            log.exception("Subscription OCR failed")
+            await q.message.answer(f"OCR подписок не выполнен: {exc}. Скриншоты и список участников сохранены; отчет покажет, что автоматическая сверка не завершена.")
+        with connect() as c: c.execute("UPDATE checks SET status='finished' WHERE id=?",(cid,))
+        await s.clear()
+        await q.message.answer("Проверка подписок закрыта и сохранена. В архиве доступен Excel-отчёт с OCR-предположениями и заметками для ручной сверки.",reply_markup=home())
+        await q.answer()
 
     # Archive and downloadable CSV index
     @dp.callback_query(F.data=="archive")
