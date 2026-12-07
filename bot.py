@@ -606,7 +606,7 @@ async def main():
             value="нет" if row["found"]=="да" else "да"
             c.execute("UPDATE sub_pair_results SET found=?,confirmed=0,note='Отметка проверена/исправлена администратором' WHERE id=?",(value,pair_id))
             c.execute("UPDATE checks SET status='awaiting_confirmation' WHERE id=?",(row["check_id"],))
-            rows=c.execute("SELECT id,target_account,found FROM sub_pair_results WHERE person_id=? AND checking_role=? ORDER BY target_account",(row["person_id"],row["checking_role"])).fetchall()
+            rows=c.execute("SELECT id,target_account,checking_role,found FROM sub_pair_results WHERE person_id=? AND checking_role=? ORDER BY target_account",(row["person_id"],row["checking_role"])).fetchall()
         await q.message.edit_reply_markup(reply_markup=pair_keyboard(rows,row["person_id"]))
         await q.answer("Отметка изменена: "+value)
 
