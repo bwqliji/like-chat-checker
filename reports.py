@@ -24,21 +24,21 @@ def make_report(db_path, check_id, kind="like"):
             for d in days:
                 values=con.execute("""SELECT COALESCE(SUM(r.liked),0) l,COALESCE(SUM(r.missed),0) m
                     FROM posts po LEFT JOIN post_results r ON r.post_id=po.id AND r.nick=?
-                    WHERE po.day_id=? AND po.status='ocr_done'""",(p["nick"],d["id"])).fetchone()
+                    WHERE po.day_id=? AND po.status IN ('ocr_done','reviewed')""",(p["nick"],d["id"])).fetchone()
                 row.append("REST" if p["rest"] else f'{values["l"]} лайков / {values["m"]} пропусков')
                 likes+=values["l"]; misses+=values["m"]
             row.extend([likes if not p["rest"] else "—",misses if not p["rest"] else "—"]); ws2.append(row)
         ws3=wb.create_sheet("Посты и доказательства")
-        ws3.append(["День","Автор","Статус","Скриншотов","Участник","Лайк найден","Пропуск","Комментарий","Примечание OCR"])
+        ws3.append(["День","Автор","Статус","Скриншотов","Участник","Лайк найден","Пропуск","Комментарий","OCR / ручная отметка"])
         rows=con.execute("""SELECT d.name,p.author,p.status,m.nick,m.rest,r.liked,r.missed,r.commented,r.note,
             (SELECT COUNT(*) FROM screenshots s WHERE s.parent_type='post' AND s.parent_id=p.id) shots
             FROM days d JOIN posts p ON p.day_id=d.id JOIN members m ON m.check_id=d.check_id
             LEFT JOIN post_results r ON r.post_id=p.id AND r.nick=m.nick
-            WHERE d.check_id=? ORDER BY d.id,p.id,m.nick""",(check_id,)).fetchall()
+            WHERE d.check_id=? AND p.status IN ('ocr_done','reviewed') ORDER BY d.id,p.id,m.nick""",(check_id,)).fetchall()
         for x in rows: ws3.append([x["name"],x["author"],x["status"],x["shots"],x["nick"],x["liked"],x["missed"],x["commented"],x["note"]])
     else:
         ws2=wb.create_sheet("Подписки")
-        ws2.append(["Участник","Источник аккаунта","Целевой аккаунт","Приватность","Скриншотов","Following","Followers","Взаимные","Невзаимные","Заметки"])
+        ws2.append(["Участник","Источник аккаунта","Целевой аккаунт","Приватность","Скриншотов","Following (OCR)","Followers","Взаимные","Невзаимные","OCR / заметки"])
         rows=con.execute("""SELECT p.nick,p.source_account,p.target_account,p.target_private,
             (SELECT COUNT(*) FROM screenshots s WHERE s.parent_type='subperson' AND s.parent_id=p.id) shots,
             r.found_following,r.found_followers,r.mutual,r.non_mutual,r.note
