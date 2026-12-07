@@ -569,7 +569,9 @@ async def main():
                     targets=[x for x in people if x["id"]!=person["id"]]
                     for role,account in (("source",person["source_account"]),("target",person["target_account"])):
                         shots=c.execute("SELECT path FROM screenshots WHERE parent_type=? AND parent_id=? ORDER BY id",("subperson_"+role,person["id"])).fetchall()
-                        texts=await asyncio.gather(*[asyncio.to_thread(read_image_text,x["path"]) for x in shots])
+                        texts=[]
+                        for shot in shots:
+                            texts.append(await asyncio.to_thread(read_image_text,shot["path"]))
                         candidates={x.casefold().lstrip("@").strip() for x in extract_candidates("\n".join(texts))}
                         for target in targets:
                             target_name=target["target_account"].casefold().lstrip("@").strip()
