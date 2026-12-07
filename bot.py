@@ -100,7 +100,7 @@ async def main():
             return await m.answer("Доступ только администратору.")
         await state.clear()
         await state.set_state(Flow.sub_roster)
-        await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт-источник | целевой аккаунт\nПример: Lika | @lika_main | @lika_private\nСтатус целевого аккаунта (открытый/закрытый) будем выбирать отдельно во время проверки каждого участника.", reply_markup=home())
+        await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт, с которого подписывается | аккаунт для сбора подписок\nПример: Лика | @lika_main | @lika_follow\nУ каждого участника будут проверяться оба аккаунта. Для каждого загружается именно Following (Подписки).", reply_markup=home())
 
     @dp.message(F.text == "🙈 Скрыть меню")
     async def hide_menu(m, state):
