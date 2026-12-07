@@ -189,9 +189,42 @@ async def main():
     async def finishweek(q,s):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
         cid=int(q.data.split(":")[1])
-        with connect() as c: c.execute("UPDATE checks SET status='finished' WHERE id=?",(cid,))
+        with connect() as c:
+            c.execute("UPDATE checks SET status='finished' WHERE id=?",(cid,))
+            people=c.execute("SELECT nick,rest FROM members WHERE check_id=? ORDER BY nick",(cid,)).fetchall()
+            dayrows=c.execute("""SELECT d.id,d.name,COUNT(DISTINCT p.id) post_count
+                FROM days d LEFT JOIN posts p ON p.day_id=d.id
+                WHERE d.check_id=? GROUP BY d.id ORDER BY d.id""",(cid,)).fetchall()
+            resultmap={}
+            for day in dayrows:
+                vals=c.execute("""SELECT m.nick,m.rest,
+                    SUM(COALESCE(r.liked,0)) likes,
+                    SUM(COALESCE(r.missed,0)) misses,
+                    COUNT(r.id) checked
+                    FROM members m
+                    LEFT JOIN post_results r ON r.nick=m.nick
+                    LEFT JOIN posts p ON p.id=r.post_id
+                    LEFT JOIN days d ON d.id=p.day_id AND d.check_id=m.check_id
+                    WHERE m.check_id=? AND (d.id=? OR d.id IS NULL)
+                    GROUP BY m.id""",(cid,day["id"])).fetchall()
+                resultmap[day["name"]]={v["nick"]:(v["likes"] or 0,v["misses"] or 0,v["checked"] or 0,v["rest"]) for v in vals}
+        report=["📊 Итог Like Chat — предварительный OCR-отчёт"]
+        report.append("Дни / лайки / пропуски (проверяй OCR-отметки вручную):")
+        for person in people:
+            if person["rest"]:
+                report.append(f"• {person['nick']} — Rest, не считается отсутствием")
+                continue
+            total_like=total_miss=0; parts=[]
+            for day in dayrows:
+                val=resultmap.get(day["name"],{}).get(person["nick"],(0,0,0,0))
+                parts.append(f"{day['name'][:3]}: {val[0]}/{val[2]} лайков, пропусков {val[1]}")
+                total_like+=val[0]; total_miss+=val[1]
+            report.append(f"• {person['nick']} — {total_like} лайков, {total_miss} пропусков")
+            if parts: report.append("  "+"; ".join(parts))
         await s.clear()
-        await q.message.answer("Недельная проверка закрыта и сохранена в архив. Пока распознавание не внесено, автоматические пропуски не рассчитываются. Архив доступен из меню.",reply_markup=home()); await q.answer()
+        await q.message.answer("\\n".join(report)[:4000],reply_markup=home())
+        await q.message.answer("Неделя закрыта и сохранена в архив. Это предварительный OCR-отчёт: пропуски считаются по постам с результатом OCR, а не по подтвержденной ручной проверке.")
+        await q.answer()
 
     # SUBSCRIPTIONS: one weekly pass, per participant and selected account
     @dp.callback_query(F.data=="subs")
