@@ -60,7 +60,8 @@ async def main():
     init_db(); bot=Bot(TOKEN); dp=Dispatcher(storage=MemoryStorage())
 
     @dp.message(CommandStart())
-    async def start(m):
+    async def start(m, state):
+        await state.clear()
         if is_admin(m.from_user.id): await m.answer("Matsuo Checker — админ-панель\nВыбери модуль:",reply_markup=home())
         else: await m.answer("Бот закрытый. Доступ только администратору.")
     @dp.message(Command("id"))
