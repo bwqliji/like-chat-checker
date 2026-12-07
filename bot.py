@@ -134,9 +134,41 @@ async def main():
         d=await s.get_data()
         if not d.get("post_id"): return await q.answer("Нет активного поста",show_alert=True)
         with connect() as c:
-            count=c.execute("SELECT COUNT(*) n FROM screenshots WHERE parent_type='post' AND parent_id=?",(d["post_id"],)).fetchone()["n"]
-            c.execute("UPDATE posts SET status='uploaded_for_review' WHERE id=?",(d["post_id"],))
-        await q.message.answer(f"Пост отмечен как загруженный: {count} скриншотов.\nВнимание: автоматическое компьютерное распознавание Instagram на изображениях требует подключенного OCR/vision сервиса; сейчас бот архивирует материалы, но не выдумывает результат проверки. Следующий этап — распознавание и ручная корректировка.",reply_markup=post_kb())
+            shots=c.execute("SELECT path FROM screenshots WHERE parent_type='post' AND parent_id=? ORDER BY id",(d["post_id"],)).fetchall()
+            post=c.execute("SELECT day_id FROM posts WHERE id=?",(d["post_id"],)).fetchone()
+            roster=c.execute("SELECT nick,rest FROM members WHERE check_id=(SELECT check_id FROM days WHERE id=?)",(post["day_id"],)).fetchall()
+            c.execute("DELETE FROM post_results WHERE post_id=?",(d["post_id"],))
+        if not shots:
+            await q.answer("Нет скриншотов для проверки",show_alert=True); return
+        try:
+            from ocr import read_image_text, match_roster
+            roster_names=[r["nick"] for r in roster if not r["rest"]]
+            texts=[]
+            for shot in shots:
+                texts.append(await asyncio.to_thread(read_image_text,shot["path"]))
+            recognized="\\n".join(texts)
+            matched, uncertain=match_roster(recognized,roster_names)
+        except Exception as exc:
+            log.exception("OCR failed")
+            await q.message.answer(f"Не удалось выполнить OCR: {exc}. Скриншоты сохранены; проверь установку OCR на хостинге.")
+            await q.answer(); return
+        with connect() as c:
+            for r in roster:
+                liked=int(r["nick"] in matched) if not r["rest"] else 0
+                missed=int(not liked and not r["rest"])
+                note=("Rest — не учитывается" if r["rest"] else
+                      ("OCR-предположение: "+uncertain[r["nick"]] if r["nick"] in uncertain else
+                       ("Найдено в OCR" if liked else "Не найдено в OCR; требуется ручная проверка")))
+                c.execute("INSERT INTO post_results(post_id,nick,liked,commented,missed,note) VALUES(?,?,?,0,?,?)",
+                          (d["post_id"],r["nick"],liked,missed,note))
+            c.execute("UPDATE posts SET status='ocr_done' WHERE id=?",(d["post_id"],))
+        lines=[f"Распознано скриншотов: {len(shots)}",f"Совпадений по списку: {len(matched)}"]
+        lines.append("❤️ Найдены: "+(", ".join(sorted(matched)) if matched else "никого"))
+        absent=[r["nick"] for r in roster if not r["rest"] and r["nick"] not in matched and r["nick"] not in uncertain]
+        if absent: lines.append("⚠️ Не найдены (проверь вручную): "+", ".join(absent[:60]))
+        if uncertain: lines.append("🟡 Возможные OCR-ошибки: "+", ".join(f"{n}≈{v}" for n,v in list(uncertain.items())[:30]))
+        lines.append("Важно: OCR может ошибаться. Результат сохранён как предварительный, исходные скриншоты доступны в архиве.")
+        await q.message.answer("\\n".join(lines),reply_markup=post_kb())
         await q.answer()
     @dp.callback_query(F.data=="nextpost")
     async def nextpost(q,s):
