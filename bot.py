@@ -118,13 +118,13 @@ async def main():
 
     # LIKE CHAT: roster belongs to this particular weekly check
     @dp.callback_query(F.data=="like")
-    async def like_start(q,s):
+    async def like_start(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        await s.clear(); await s.set_state(Flow.like_roster)
+        await state.clear(); await state.set_state(Flow.like_roster)
         await q.message.answer("❤️ LIKE CHAT — новая недельная проверка\nПришли список участников одним сообщением, по одному на строку. Rest можно указать так: nickname — rest. Список действует только для этой недели.")
         await q.answer()
     @dp.message(Flow.like_roster)
-    async def like_roster(m,s):
+    async def like_roster(m, state):
         if not is_admin(m.from_user.id): return
         from roster import parse_like_roster
         try:
@@ -136,13 +136,13 @@ async def main():
         with connect() as c:
             cid=c.execute("INSERT INTO checks(kind,label,status,created) VALUES('like',?,'active',?)",(label,datetime.now().isoformat())).lastrowid
             c.executemany("INSERT INTO members(check_id,nick,rest) VALUES(?,?,?)",[(cid,n,r) for n,r in names])
-        await s.update_data(check_id=cid,day_id=None,post_id=None)
-        await s.set_state(Flow.like_author)
+        await state.update_data(check_id=cid,day_id=None,post_id=None)
+        await state.set_state(Flow.like_author)
         await m.answer(f"Список сохранён: {len(names)} участников, Rest: {sum(r for n,r in names)}.\nНачинаем неделю. Выбери первый день:",reply_markup=days_kb(cid))
     @dp.callback_query(F.data.startswith("day:"))
-    async def choose_day(q,s):
+    async def choose_day(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        d=await s.get_data()
+        d=await state.get_data()
         if not d.get("check_id"): return await q.answer("Сначала создай недельную проверку Like Chat",show_alert=True)
         name=q.data[4:]
         with connect() as c:
@@ -155,26 +155,26 @@ async def main():
             else:
                 did=c.execute("INSERT INTO days(check_id,name,date,status) VALUES(?,?,?,'active')",(d["check_id"],name,datetime.now().date().isoformat())).lastrowid
                 day_note="День создан."
-        await s.update_data(day_id=did,post_id=None)
-        await s.set_state(Flow.like_author)
+        await state.update_data(day_id=did,post_id=None)
+        await state.set_state(Flow.like_author)
         await q.message.answer(f"📅 {name}\n{day_note}\nНапиши автора первого видео / поста (username или имя).")
         await q.answer()
     @dp.message(Flow.like_author)
-    async def like_author(m,s):
+    async def like_author(m, state):
         if not is_admin(m.from_user.id): return
-        d=await s.get_data()
+        d=await state.get_data()
         if not d.get("day_id"): return await m.answer("Выбери день недели кнопкой.")
         author=(m.text or "").strip().lstrip("@")
         if not author: return await m.answer("Напиши автора текстом.")
         with connect() as c: pid=c.execute("INSERT INTO posts(day_id,author,status) VALUES(?,?,'uploading')",(d["day_id"],author)).lastrowid
-        await s.update_data(post_id=pid,shot_count=0); await s.set_state(Flow.like_photos)
+        await state.update_data(post_id=pid,shot_count=0); await state.set_state(Flow.like_photos)
         await m.answer(f"Автор @{author} сохранён. Теперь присылай скриншоты фото или документами. Можно отправлять много сообщений и альбомов. Когда закончишь, нажми «Проверить пост».",reply_markup=post_kb())
-    async def save_file(m,s,parent_type,parent_id):
+    async def save_file(m,state,parent_type,parent_id):
         f=None
         if m.photo: f=m.photo[-1]
         elif m.document and (m.document.mime_type or "").startswith("image/"): f=m.document
         if not f: return False
-        d=await s.get_data()
+        d=await state.get_data()
         ext=".jpg" if m.photo else Path(m.document.file_name or "image.png").suffix or ".png"
         path=FILES/f"{parent_type}_{parent_id}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}{ext}"
         try: await bot.download(f,destination=path)
@@ -182,20 +182,20 @@ async def main():
             log.exception("Image download failed")
             await m.answer("Не получилось скачать файл с Telegram. Попробуй отправить изображение ещё раз."); return True
         with connect() as c: c.execute("INSERT INTO screenshots(parent_type,parent_id,file_id,path,created) VALUES(?,?,?,?,?)",(parent_type,parent_id,f.file_id,str(path),datetime.now().isoformat()))
-        await s.update_data(shot_count=d.get("shot_count",0)+1)
+        await state.update_data(shot_count=d.get("shot_count",0)+1)
         await m.answer(f"Скриншот сохранён. Загружено: {d.get('shot_count',0)+1}")
         return True
     @dp.message(Flow.like_photos)
-    async def like_upload(m,s):
+    async def like_upload(m, state):
         if not is_admin(m.from_user.id): return
-        d=await s.get_data()
+        d=await state.get_data()
         if not d.get("post_id"): return await m.answer("Сначала укажи автора поста.")
-        if await save_file(m,s,"post",d["post_id"]): return
+        if await save_file(m,state,"post",d["post_id"]): return
         await m.answer("Пришли изображение скриншота или нажми кнопку, если загрузка закончена.",reply_markup=post_kb())
     @dp.callback_query(F.data=="checkpost")
-    async def checkpost(q,s):
+    async def checkpost(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        d=await s.get_data()
+        d=await state.get_data()
         if not d.get("post_id"): return await q.answer("Нет активного поста",show_alert=True)
         with connect() as c:
             shots=c.execute("SELECT path FROM screenshots WHERE parent_type='post' AND parent_id=? ORDER BY id",(d["post_id"],)).fetchall()
@@ -312,22 +312,22 @@ async def main():
         await q.answer("Подтверждено")
 
     @dp.callback_query(F.data=="nextpost")
-    async def nextpost(q,s):
+    async def nextpost(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        d=await s.get_data()
+        d=await state.get_data()
         if not d.get("day_id"): return await q.answer("Сначала выбери день",show_alert=True)
-        await s.update_data(post_id=None); await s.set_state(Flow.like_author)
+        await state.update_data(post_id=None); await state.set_state(Flow.like_author)
         await q.message.answer("Напиши автора следующего видео / поста."); await q.answer()
     @dp.callback_query(F.data=="finishday")
-    async def finishday(q,s):
+    async def finishday(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        d=await s.get_data()
+        d=await state.get_data()
         if not d.get("day_id"): return await q.answer("Нет активного дня",show_alert=True)
         with connect() as c: c.execute("UPDATE days SET status='finished' WHERE id=?",(d["day_id"],))
-        await s.update_data(day_id=None,post_id=None); await s.set_state(Flow.like_author)
+        await state.update_data(day_id=None,post_id=None); await state.set_state(Flow.like_author)
         await q.message.answer("День сохранён. Выбери следующий день или заверши неделю.",reply_markup=days_kb(d["check_id"])); await q.answer()
     @dp.callback_query(F.data.startswith("finish:"))
-    async def finishweek(q,s):
+    async def finishweek(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
         cid=int(q.data.split(":")[1])
         with connect() as c:
@@ -353,20 +353,20 @@ async def main():
                     parts.append(f"{day['name'][:3]}: {likes}/{checked} лайков, пропусков {misses}")
                 report.append(f"• {person['nick']} — {total_like} лайков, {total_miss} пропусков, постов проверено {total_posts}")
                 if parts: report.append("  "+"; ".join(parts))
-        await s.clear()
+        await state.clear()
         await q.message.answer("\\n".join(report)[:4000],reply_markup=home())
         await q.message.answer("Неделя закрыта и сохранена в архив. OCR может ошибаться: исходные скриншоты и Excel-отчёт доступны в архиве.")
         await q.answer()
 
     # SUBSCRIPTIONS: one weekly pass, per participant and selected account
     @dp.callback_query(F.data=="subs")
-    async def subs_start(q,s):
+    async def subs_start(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        await s.clear(); await s.set_state(Flow.sub_roster)
+        await state.clear(); await state.set_state(Flow.sub_roster)
         await q.message.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт с которого подписывается | аккаунт, на который нужны подписки | открытый/закрытый\nНапример: Lika | @lika_main | @lika_private | закрытый")
         await q.answer()
     @dp.message(Flow.sub_roster)
-    async def sub_roster(m,s):
+    async def sub_roster(m, state):
         if not is_admin(m.from_user.id): return
         from roster import parse_subscription_roster
         try:
@@ -378,43 +378,43 @@ async def main():
         with connect() as c:
             cid=c.execute("INSERT INTO checks(kind,label,status,created) VALUES('subs',?,'active',?)",(label,datetime.now().isoformat())).lastrowid
             c.executemany("INSERT INTO sub_people(check_id,nick,source_account,target_account,target_private) VALUES(?,?,?,?,?)",[(cid,*r) for r in rows])
-        await s.update_data(sub_check_id=cid,sub_index=0)
-        await s.set_state(Flow.sub_person)
-        await send_sub_person(m,s)
-    async def send_sub_person(m,s):
-        d=await s.get_data()
+        await state.update_data(sub_check_id=cid,sub_index=0)
+        await state.set_state(Flow.sub_person)
+        await send_sub_person(m,state)
+    async def send_sub_person(m, state):
+        d=await state.get_data()
         with connect() as c: people=c.execute("SELECT id,nick,source_account,target_account,target_private FROM sub_people WHERE check_id=? ORDER BY id",(d["sub_check_id"],)).fetchall()
         idx=d.get("sub_index",0)
         if idx>=len(people):
-            await s.clear()
+            await state.clear()
             await m.answer("Все участники пройдены. Проверка сохранена в архив. OCR и автоматическое сравнение Following/Followers запускаются при завершении.",reply_markup=home()); return
         p=people[idx]
-        await s.update_data(sub_person_id=p["id"],sub_nick=p["nick"],sub_list_type="following",shot_count=0)
-        await s.set_state(Flow.sub_photos)
+        await state.update_data(sub_person_id=p["id"],sub_nick=p["nick"],sub_list_type="following",shot_count=0)
+        await state.set_state(Flow.sub_photos)
         await m.answer(f"Участник {idx+1}/{len(people)}: {p['nick']}\nИсточник подписок: @{p['source_account']}\nЦелевой аккаунт: @{p['target_account']} ({p['target_private']})\nПришли скриншоты Following или Followers. Перед загрузкой выбери тип списка кнопкой. После загрузки нажми «Следующий участник».",reply_markup=kb([("📤 Following — на кого подписан","subtype:following"),("📥 Followers — кто подписан","subtype:followers"),("➡️ Следующий участник","subnext"),("🏁 Завершить и сохранить","subfinish")]))
     @dp.callback_query(F.data.startswith("subtype:"))
-    async def sub_set_type(q,s):
+    async def sub_set_type(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
         mode=q.data.split(":")[1]
         if mode not in ("following","followers"): return await q.answer("Неверный тип списка",show_alert=True)
-        await s.update_data(sub_list_type=mode)
+        await state.update_data(sub_list_type=mode)
         await q.message.answer("Выбран "+mode+". Загружай соответствующие скриншоты.")
         await q.answer("Режим выбран")
 
     @dp.message(Flow.sub_photos)
-    async def sub_upload(m,s):
+    async def sub_upload(m, state):
         if not is_admin(m.from_user.id): return
-        d=await s.get_data()
-        if await save_file(m,s,"subperson_"+d.get("sub_list_type","following"),d["sub_person_id"]): return
+        d=await state.get_data()
+        if await save_file(m,state,"subperson_"+d.get("sub_list_type","following"),d["sub_person_id"]): return
         await m.answer("Пришли скриншот или нажми «Следующий участник».")
     @dp.callback_query(F.data=="subnext")
-    async def subnext(q,s):
+    async def subnext(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        d=await s.get_data(); await s.update_data(sub_index=d.get("sub_index",0)+1); await send_sub_person(q.message,s); await q.answer()
+        d=await state.get_data(); await state.update_data(sub_index=d.get("sub_index",0)+1); await send_sub_person(q.message,state); await q.answer()
     @dp.callback_query(F.data=="subfinish")
-    async def subfinish(q,s):
+    async def subfinish(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
-        d=await s.get_data(); cid=d.get("sub_check_id")
+        d=await state.get_data(); cid=d.get("sub_check_id")
         if not cid: return await q.answer("Нет активной проверки",show_alert=True)
         await q.message.answer("🔍 OCR Following и Followers: извлекаю username и сверяю целевые аккаунты автоматически. Результат OCR предварительный.")
         try:
@@ -433,7 +433,7 @@ async def main():
                         if shots: notes.append(f"{mode}: {len(shots)} скриншотов, {len(candidates)} usernames OCR")
                     mutual="да" if states["following"]=="да" and states["followers"]=="да" else ("нет" if states["following"]=="нет" or states["followers"]=="нет" else "не вычислено")
                     note="Автоматическое OCR-сопоставление username; обязательно визуально проверить. "+"; ".join(notes)
-                    # Re-running OCR replaces the participant's previous unconfirmed result instead of duplicating archive rows.
+                    # Re-running OCR replaces the participant'state previous unconfirmed result instead of duplicating archive rows.
                     c.execute("DELETE FROM sub_results WHERE person_id=?",(person["id"],))
                     c.execute("INSERT INTO sub_results(person_id,account,found_following,found_followers,mutual,non_mutual,note) VALUES(?,?,?,?,?,?,?)",
                               (person["id"],person["source_account"],states["following"],states["followers"],mutual,"да" if mutual=="нет" else ("нет" if mutual=="да" else "не вычислено"),note))
@@ -441,7 +441,7 @@ async def main():
             log.exception("Subscription OCR failed")
             await q.message.answer(f"OCR подписок не выполнен: {exc}. Список и скриншоты сохранены.")
         with connect() as c: c.execute("UPDATE checks SET status='finished' WHERE id=?",(cid,))
-        await s.clear()
+        await state.clear()
         await q.message.answer("Сверка завершена. OCR может ошибаться на мелких или обрезанных скриншотах.",reply_markup=home())
         with connect() as c:
             results=c.execute("SELECT p.id,p.nick,p.target_account,r.found_following,r.found_followers,r.mutual,r.note FROM sub_people p LEFT JOIN sub_results r ON r.person_id=p.id WHERE p.check_id=? ORDER BY p.id",(cid,)).fetchall()
