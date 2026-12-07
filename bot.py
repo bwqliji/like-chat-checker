@@ -297,7 +297,7 @@ async def main():
     def review_keyboard(post_id, roster):
         buttons=[]
         for r in roster:
-            mark="Rest" if r["rest"] else ("❤️" if r["liked"] else "❌")
+            mark="РЕСТ" if r["rest"] else ("❤️" if r["liked"] else "❌")
             buttons.append((f"{mark} {r['nick']} — переключить","toggle:"+str(post_id)+":"+str(r["id"])))
         buttons.append(("✅ Закончить ручную проверку","reviewdone:"+str(post_id)))
         return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=a,callback_data=b)] for a,b in buttons])
@@ -314,7 +314,7 @@ async def main():
                 JOIN members m ON m.check_id=d.check_id AND m.nick=r.nick
                 WHERE r.post_id=? AND d.check_id=? ORDER BY r.nick""",(pid,post["check_id"])).fetchall()
         if not rows: return await q.answer("Сначала нажми «Проверить пост» для OCR",show_alert=True)
-        await q.message.answer("Ручная проверка: нажми на участника, чтобы переключить отметку лайка. Rest нельзя менять.",reply_markup=review_keyboard(pid,rows))
+        await q.message.answer("Ручная проверка: нажми на участника, чтобы переключить отметку лайка. РЕСТ нельзя менять.",reply_markup=review_keyboard(pid,rows))
         await q.answer()
 
     @dp.callback_query(F.data.startswith("toggle:"))
