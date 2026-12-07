@@ -47,7 +47,7 @@ def init_db():
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sub_results_person ON sub_results(person_id)")
 def is_admin(uid): return ADMIN_ID != 0 and uid==ADMIN_ID
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=a,callback_data=b)] for a,b in rows])
-def home(): return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="❤️ Like Chat"),KeyboardButton(text="🔁 Chat Subscriptions")],[KeyboardButton(text="🗃 Архив")]],resize_keyboard=True,is_persistent=True,input_field_placeholder="Выбери раздел Matsuo Checker")
+def home(): return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="❤️ Like Chat")],[KeyboardButton(text="🔁 Chat Subscriptions")],[KeyboardButton(text="🗃 Архив")]],resize_keyboard=True,is_persistent=True,input_field_placeholder="Выбери раздел Matsuo Checker")
 def days_kb(checkid): return kb([(d,"day:"+d) for d in ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"]]+[("🏁 Завершить неделю","finish:"+str(checkid))])
 def post_kb(): return kb([("🔎 Проверить загруженный пост","checkpost"),("➕ Добавить следующий пост","nextpost"),("✅ Завершить день","finishday")])
 def archive_kb(): return kb([("❤️ Архив Like Chat","arch:like"),("🔁 Архив подписок","arch:subs"),("⬅️ Меню","home")])
@@ -81,7 +81,7 @@ async def main():
             return await m.answer("Доступ только администратору.")
         await state.clear()
         await state.set_state(Flow.like_roster)
-        await m.answer("❤️ LIKE CHAT — новая недельная проверка\\nПришли список участников одним сообщением, по одному на строку. Rest можно указать так: nickname — rest. Список действует только для этой недели.", reply_markup=home())
+        await m.answer("❤️ LIKE CHAT — новая недельная проверка\nПришли список участников одним сообщением, по одному на строку. Rest можно указать так: nickname — rest. Список действует только для этой недели.", reply_markup=home())
 
     @dp.message(F.text == "🔁 Chat Subscriptions")
     async def subs_menu(m, state):
@@ -89,7 +89,7 @@ async def main():
             return await m.answer("Доступ только администратору.")
         await state.clear()
         await state.set_state(Flow.sub_roster)
-        await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\\nПришли участников построчно в формате:\\nник | аккаунт с которого подписывается | аккаунт, на который нужны подписки | открытый/закрытый\\nНапример: Lika | @lika_main | @lika_private | закрытый", reply_markup=home())
+        await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт с которого подписывается | аккаунт, на который нужны подписки | открытый/закрытый\nНапример: Lika | @lika_main | @lika_private | закрытый", reply_markup=home())
 
     @dp.message(F.text == "🗃 Архив")
     async def archive_menu(m):
@@ -102,20 +102,23 @@ async def main():
         if not is_admin(m.from_user.id):
             return await m.answer("Доступ только администратору.")
         archive_path=DB.parent / f"matsuo-backup-{datetime.now():%Y%m%d-%H%M%S}.zip"
+        keep_archive=False
         try:
             await m.answer("Создаю резервную копию базы и всех сохранённых скриншотов…")
             from backup import create_backup
             await asyncio.to_thread(create_backup,DB,FILES,archive_path)
             size_mb=archive_path.stat().st_size/(1024*1024)
             if size_mb>49:
-                return await m.answer(f"Архив слишком большой для отправки ботом ({size_mb:.1f} МБ). Он создан на сервере: {archive_path.name}. Скачай его через панель хостинга или уменьши размер архива.")
+                keep_archive=True
+                return await m.answer(f"Архив слишком большой для отправки ботом ({size_mb:.1f} МБ). Он оставлен на сервере: {archive_path.name}. Скачай его через панель хостинга.")
             await m.answer_document(FSInputFile(archive_path,filename=archive_path.name),
                 caption="Резервная копия Matsuo Checker. Сохрани файл отдельно от сервера — он содержит архив проверок и исходные скриншоты.")
         except Exception as exc:
             log.exception("Admin backup failed")
             await m.answer(f"Не удалось создать резервную копию: {exc}")
         finally:
-            archive_path.unlink(missing_ok=True)
+            if not keep_archive:
+                archive_path.unlink(missing_ok=True)
 
     @dp.message(Command("status"))
     async def admin_status(m):
@@ -134,10 +137,10 @@ async def main():
             except (OSError,subprocess.TimeoutExpired):
                 ocr_status="не найден"
             db_size=DB.stat().st_size/(1024*1024) if DB.exists() else 0
-            text=(f"🩺 Matsuo Checker — статус\\nБаза данных: {integrity}\\n"
-                  f"Архивных проверок: {checks}\\nСохранённых скриншотов: {shots}\\n"
-                  f"Размер SQLite: {db_size:.1f} МБ\\nOCR Tesseract: {ocr_status}\\n"
-                  f"Свободно на диске базы: {disk.free // (1024**3)} ГБ\\n"
+            text=(f"🩺 Matsuo Checker — статус\nБаза данных: {integrity}\n"
+                  f"Архивных проверок: {checks}\nСохранённых скриншотов: {shots}\n"
+                  f"Размер SQLite: {db_size:.1f} МБ\nOCR Tesseract: {ocr_status}\n"
+                  f"Свободно на диске базы: {disk.free // (1024**3)} ГБ\n"
                   f"Свободно на диске скриншотов: {uploads_disk.free // (1024**3)} ГБ")
             await m.answer(text)
         except Exception as exc:
@@ -385,7 +388,7 @@ async def main():
                 report.append(f"• {person['nick']} — {total_like} лайков, {total_miss} пропусков, постов проверено {total_posts}")
                 if parts: report.append("  "+"; ".join(parts))
         await state.clear()
-        await q.message.answer("\\n".join(report)[:4000],reply_markup=home())
+        await q.message.answer("\n".join(report)[:4000],reply_markup=home())
         await q.message.answer("Неделя закрыта и сохранена в архив. OCR может ошибаться: исходные скриншоты и Excel-отчёт доступны в архиве.")
         await q.answer()
 
@@ -457,7 +460,7 @@ async def main():
                     target=person["target_account"].lower().lstrip("@").strip()
                     for mode in ("following","followers"):
                         shots=c.execute("SELECT path FROM screenshots WHERE parent_type=? AND parent_id=? ORDER BY id",("subperson_"+mode,person["id"])).fetchall()
-                        raw="\\n".join(await asyncio.gather(*[asyncio.to_thread(read_image_text,x["path"]) for x in shots])) if shots else ""
+                        raw="\n".join(await asyncio.gather(*[asyncio.to_thread(read_image_text,x["path"]) for x in shots])) if shots else ""
                         candidates={x.lower().lstrip("@").strip() for x in extract_candidates(raw)}
                         found=target in candidates
                         states[mode]="да" if found and shots else ("нет" if shots else "не загружено")
@@ -477,7 +480,7 @@ async def main():
         with connect() as c:
             results=c.execute("SELECT p.id,p.nick,p.target_account,r.found_following,r.found_followers,r.mutual,r.note FROM sub_people p LEFT JOIN sub_results r ON r.person_id=p.id WHERE p.check_id=? ORDER BY p.id",(cid,)).fetchall()
         for row in results:
-            await q.message.answer(f"👤 {row['nick']} → @{row['target_account']}\\nFollowing: {row['found_following'] or 'не проверено'} | Followers: {row['found_followers'] or 'не проверено'}\\nВзаимность: {row['mutual'] or 'не вычислено'}\\n{row['note'] or ''}\\n⚠️ До подтверждения результат предварительный.",reply_markup=kb([("✅ Following: найден","submark:"+str(row["id"])+":following:yes"),("❌ Following: не найден","submark:"+str(row["id"])+":following:no"),("✅ Followers: найден","submark:"+str(row["id"])+":followers:yes"),("❌ Followers: не найден","submark:"+str(row["id"])+":followers:no"),("🟡 Оставить без изменений","submark:"+str(row["id"])+":unknown:unknown"),("🔐 Подтвердить участника","subconfirm:"+str(row["id"]))]))
+            await q.message.answer(f"👤 {row['nick']} → @{row['target_account']}\nFollowing: {row['found_following'] or 'не проверено'} | Followers: {row['found_followers'] or 'не проверено'}\nВзаимность: {row['mutual'] or 'не вычислено'}\n{row['note'] or ''}\n⚠️ До подтверждения результат предварительный.",reply_markup=kb([("✅ Following: найден","submark:"+str(row["id"])+":following:yes"),("❌ Following: не найден","submark:"+str(row["id"])+":following:no"),("✅ Followers: найден","submark:"+str(row["id"])+":followers:yes"),("❌ Followers: не найден","submark:"+str(row["id"])+":followers:no"),("🟡 Оставить без изменений","submark:"+str(row["id"])+":unknown:unknown"),("🔐 Подтвердить участника","subconfirm:"+str(row["id"]))]))
         await q.answer()
 
     @dp.callback_query(F.data.startswith("submark:"))
@@ -540,8 +543,8 @@ async def main():
             page=min(page,pages-1)
             rows=c.execute("SELECT id,label,status,created FROM checks WHERE kind=? ORDER BY id DESC LIMIT ? OFFSET ?",(kind,page_size,page*page_size)).fetchall()
         title="Архив Like Chat:" if kind=="like" else "Архив подписок:"
-        text=title+f" Страница {page+1}/{pages}\\n"
-        text+="\\n".join(f"#{r['id']} • {r['label']} • {r['status']}" for r in rows) or "Архив пока пуст."
+        text=title+f" Страница {page+1}/{pages}\n"
+        text+="\n".join(f"#{r['id']} • {r['label']} • {r['status']}" for r in rows) or "Архив пока пуст."
         buttons=[[InlineKeyboardButton(text=f"📊 Excel #{r['id']}",callback_data="reportid:"+str(r["id"]))] for r in rows]
         nav=[]
         if page>0: nav.append(InlineKeyboardButton(text="⬅️ Старее",callback_data=f"arch:{kind}:{page-1}"))
@@ -563,7 +566,7 @@ async def main():
         try:
             from reports import make_report
             data=await asyncio.to_thread(make_report,str(DB),cid,row["kind"])
-            await q.message.answer_document(BufferedInputFile(data,filename=f"matsuo_{row['kind']}_check_{cid}.xlsx"),caption=f"Excel-отчёт: {row['label']}\\nРезультаты OCR предварительные.")
+            await q.message.answer_document(BufferedInputFile(data,filename=f"matsuo_{row['kind']}_check_{cid}.xlsx"),caption=f"Excel-отчёт: {row['label']}\nРезультаты OCR предварительные.")
         except Exception as exc:
             log.exception("Excel report generation failed")
             await q.message.answer(f"Не удалось собрать отчёт: {exc}")
@@ -580,7 +583,7 @@ async def main():
             from reports import make_report
             data=await asyncio.to_thread(make_report,str(DB),row["id"],kind)
             filename=f"matsuo_{kind}_check_{row['id']}.xlsx"
-            await q.message.answer_document(BufferedInputFile(data,filename=filename),caption=f"Excel-отчёт: {row['label']}\\nДанные сохранены из базы. OCR-результаты предварительные.")
+            await q.message.answer_document(BufferedInputFile(data,filename=filename),caption=f"Excel-отчёт: {row['label']}\nДанные сохранены из базы. OCR-результаты предварительные.")
         except Exception as exc:
             log.exception("Excel report generation failed")
             await q.message.answer(f"Не удалось собрать Excel-отчёт: {exc}")
