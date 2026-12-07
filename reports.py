@@ -34,7 +34,7 @@ def make_report(db_path, check_id, kind="like"):
             (SELECT COUNT(*) FROM screenshots s WHERE s.parent_type='post' AND s.parent_id=p.id) shots
             FROM days d JOIN posts p ON p.day_id=d.id JOIN members m ON m.check_id=d.check_id
             LEFT JOIN post_results r ON r.post_id=p.id AND r.nick=m.nick
-            WHERE d.check_id=? AND p.status IN ('ocr_done','reviewed') ORDER BY d.id,p.id,m.nick""",(check_id,)).fetchall()
+            WHERE d.check_id=? ORDER BY d.id,p.id,m.nick""",(check_id,)).fetchall()
         for x in rows: ws3.append([x["name"],x["author"],x["status"],x["shots"],x["nick"],x["liked"],x["missed"],x["commented"],x["note"]])
     else:
         ws2=wb.create_sheet("Подписки")
