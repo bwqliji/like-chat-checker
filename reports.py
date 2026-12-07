@@ -87,7 +87,11 @@ def make_report(db_path, check_id, kind="like"):
             LEFT JOIN post_results r ON r.post_id=p.id AND r.nick=m.nick
             WHERE d.check_id=? ORDER BY d.date,p.id,m.nick""", (check_id,)).fetchall()
         for x in rows:
-            ws3.append([x["name"], x["date"], x["author"], x["status"], x["shots"], x["nick"], x["liked"], x["missed"], x["commented"], x["note"]])
+            own_periods = [r for r in rest_rows if r["nick"] == x["nick"]]
+            is_rest = bool(x["rest"]) or any(r["start_date"] <= x["date"] <= r["end_date"] for r in own_periods)
+            ws3.append([x["name"], x["date"], x["author"], x["status"], x["shots"], x["nick"],
+                "РЕСТ" if is_rest else x["liked"], "РЕСТ" if is_rest else x["missed"],
+                x["commented"], "Участник в РЕСТЕ — не учитывается" if is_rest else x["note"]])
 
         ws_rest = wb.create_sheet("Периоды РЕСТА")
         ws_rest.append(["Участник", "Начало РЕСТА", "Окончание РЕСТА"])
