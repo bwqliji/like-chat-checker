@@ -585,10 +585,9 @@ async def main():
         except Exception as exc:
             log.exception("Subscription OCR failed")
             await q.message.answer(f"OCR подписок не выполнен: {exc}. Список и скриншоты сохранены; попробуй завершить проверку ещё раз.")
-            return await q.answer()
+            return
         await state.clear()
         await q.message.answer("Распознавание завершено. Кнопки переключают найдено/не найдено для каждой пары. Отдельно подтверди оба аккаунта участника.")
-        await q.answer("Результаты готовы")
         with connect() as c:
             people=c.execute("SELECT id,nick,source_account,target_account FROM sub_people WHERE check_id=? ORDER BY id",(cid,)).fetchall()
             for person in people:
