@@ -6,7 +6,7 @@ from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, BufferedInputFile, FSInputFile
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove, BufferedInputFile, FSInputFile
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -47,7 +47,7 @@ def init_db():
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sub_results_person ON sub_results(person_id)")
 def is_admin(uid): return ADMIN_ID != 0 and uid==ADMIN_ID
 def kb(rows): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=a,callback_data=b)] for a,b in rows])
-def home(): return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="❤️ Like Chat")],[KeyboardButton(text="🔁 Chat Subscriptions")],[KeyboardButton(text="🗃 Архив")]],resize_keyboard=True,is_persistent=True,input_field_placeholder="Выбери раздел Matsuo Checker")
+def home(): return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="❤️ Like Chat")],[KeyboardButton(text="🔁 Chat Subscriptions")],[KeyboardButton(text="🗃 Архив")],[KeyboardButton(text="🙈 Скрыть меню")]],resize_keyboard=True,one_time_keyboard=True,is_persistent=False,input_field_placeholder="Выбери раздел Matsuo Checker")
 def days_kb(checkid): return kb([(d,"day:"+d) for d in ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"]]+[("🏁 Завершить неделю","finish:"+str(checkid))])
 def post_kb(): return kb([("🔎 Проверить загруженный пост","checkpost"),("➕ Добавить следующий пост","nextpost"),("✅ Завершить день","finishday")])
 def archive_kb(): return kb([("❤️ Архив Like Chat","arch:like"),("🔁 Архив подписок","arch:subs"),("⬅️ Меню","home")])
@@ -90,7 +90,12 @@ async def main():
             return await m.answer("Доступ только администратору.")
         await state.clear()
         await state.set_state(Flow.sub_roster)
-        await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт с которого подписывается | аккаунт, на который нужны подписки | открытый/закрытый\nНапример: Lika | @lika_main | @lika_private | закрытый", reply_markup=home())
+        await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт-источник | целевой аккаунт\nПример: Lika | @lika_main | @lika_private\nСтатус целевого аккаунта (открытый/закрытый) будем выбирать отдельно во время проверки каждого участника.", reply_markup=home())
+
+    @dp.message(F.text == "🙈 Скрыть меню")
+    async def hide_menu(m, state):
+        if not is_admin(m.from_user.id): return
+        await m.answer("Главное меню скрыто. Вернуть его можно командой /menu.",reply_markup=ReplyKeyboardRemove())
 
     @dp.message(F.text == "🗃 Архив")
     async def archive_menu(m, state):
@@ -402,7 +407,7 @@ async def main():
     async def subs_start(q, state):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
         await state.clear(); await state.set_state(Flow.sub_roster)
-        await q.message.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт с которого подписывается | аккаунт, на который нужны подписки | открытый/закрытый\nНапример: Lika | @lika_main | @lika_private | закрытый")
+        await q.message.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт-источник | целевой аккаунт\nПример: Lika | @lika_main | @lika_private\nСтатус целевого аккаунта (открытый/закрытый) будем выбирать отдельно во время проверки каждого участника.")
         await q.answer()
     @dp.message(Flow.sub_roster)
     async def sub_roster(m, state):
@@ -412,7 +417,7 @@ async def main():
             rows=parse_subscription_roster(m.text or "")
         except ValueError as exc:
             return await m.answer(f"Список не сохранён. Исправь ошибки и отправь его снова:\n{exc}")
-        if not rows: return await m.answer("Формат не распознан. Нужны строки: ник | аккаунт-источник | целевой аккаунт | открытый/закрытый")
+        if not rows: return await m.answer("Формат не распознан. Нужны строки: ник | аккаунт-источник | целевой аккаунт")
         label=datetime.now().strftime("Subscriptions • %d.%m.%Y %H:%M")
         with connect() as c:
             cid=c.execute("INSERT INTO checks(kind,label,status,created) VALUES('subs',?,'active',?)",(label,datetime.now().isoformat())).lastrowid
