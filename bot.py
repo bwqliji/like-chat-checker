@@ -337,8 +337,44 @@ async def main():
             await q.message.answer(f"OCR подписок не выполнен: {exc}. Скриншоты и список участников сохранены; отчет покажет, что автоматическая сверка не завершена.")
         with connect() as c: c.execute("UPDATE checks SET status='finished' WHERE id=?",(cid,))
         await s.clear()
-        await q.message.answer("Проверка подписок закрыта и сохранена. В архиве доступен Excel-отчёт с OCR-предположениями и заметками для ручной сверки.",reply_markup=home())
+        await q.message.answer("Проверка подписок сохранена. OCR — только подсказка. В архиве открой Excel и используй ручную сверку ниже.",reply_markup=home())
+        with connect() as c:
+            results=c.execute("""SELECT p.id,p.nick,p.target_account,r.found_following,r.note
+                FROM sub_people p LEFT JOIN sub_results r ON r.person_id=p.id
+                WHERE p.check_id=? ORDER BY p.id""",(cid,)).fetchall()
+        for row in results:
+            value=row["found_following"] or "не проверено"
+            await q.message.answer(
+                f"🔎 {row['nick']} → @{row['target_account']}\\nOCR: {value}\\n{row['note'] or ''}\\nИсправь статус после просмотра исходных скриншотов:",
+                reply_markup=kb([("✅ Подтверждаю: есть в списке","submark:"+str(row["id"])+":yes"),
+                                ("❌ Подтверждаю: нет в списке","submark:"+str(row["id"])+":no"),
+                                ("🟡 Оставить непроверенным","submark:"+str(row["id"])+":unknown")]))
         await q.answer()
+        await q.answer()
+
+    @dp.callback_query(F.data.startswith("submark:"))
+    async def subscription_manual_mark(q):
+        if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
+        try:
+            _, person_id, mark = q.data.split(":")
+            person_id=int(person_id)
+        except ValueError:
+            return await q.answer("Некорректная отметка",show_alert=True)
+        values={"yes":("да","Подтверждено администратором: целевой аккаунт есть в проверенном списке"),
+                "no":("нет","Подтверждено администратором: целевого аккаунта нет в проверенном списке"),
+                "unknown":("не проверено","Оставлено без подтверждения администратором")}
+        if mark not in values: return await q.answer("Неизвестный статус",show_alert=True)
+        with connect() as c:
+            row=c.execute("SELECT id FROM sub_people WHERE id=?",(person_id,)).fetchone()
+            if not row: return await q.answer("Участник не найден",show_alert=True)
+            result=c.execute("SELECT id FROM sub_results WHERE person_id=? ORDER BY id DESC LIMIT 1",(person_id,)).fetchone()
+            if result:
+                c.execute("UPDATE sub_results SET found_following=?,note=? WHERE id=?",(values[mark][0],values[mark][1],result["id"]))
+            else:
+                c.execute("INSERT INTO sub_results(person_id,account,found_following,found_followers,mutual,non_mutual,note) SELECT id,source_account,?,?,?, ?,? FROM sub_people WHERE id=?",
+                          (values[mark][0],"не проверено","не вычислено","не вычислено",values[mark][1],person_id))
+        await q.answer("Ручная отметка сохранена")
+        await q.message.answer("Сохранено: "+values[mark][1])
 
     # Archive and downloadable CSV index
     @dp.callback_query(F.data=="archive")
