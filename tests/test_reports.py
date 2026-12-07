@@ -40,6 +40,24 @@ class ReportTests(unittest.TestCase):
             statuses={detail.cell(row,3).value for row in range(2,detail.max_row+1)}
             self.assertIn("confirmed",statuses); self.assertIn("ocr_done",statuses)
 
+    def test_subscription_report_marks_unconfirmed_and_confirmed_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            db=Path(td)/"test.sqlite"; self.make_like_db(db)
+            con=sqlite3.connect(db)
+            con.execute("INSERT INTO checks VALUES(2,'subs','Subscriptions week','finished','today')")
+            con.execute("INSERT INTO sub_people VALUES(1,2,'Lika','source_a','target_a','closed')")
+            con.execute("INSERT INTO sub_people VALUES(2,2,'Matsuo','source_b','target_b','open')")
+            con.execute("INSERT INTO sub_results VALUES(1,1,'source_a','да','нет','нет','да','OCR needs review',0)")
+            con.execute("INSERT INTO sub_results VALUES(2,2,'source_b','да','да','да','нет','Admin confirmed',1)")
+            con.commit(); con.close()
+            data=make_report(str(db),2,"subs")
+            wb=load_workbook(BytesIO(data),data_only=True)
+            sheet=wb["Подписки"]
+            self.assertEqual(sheet["J2"].value,"ОЖИДАЕТ ПОДТВЕРЖДЕНИЯ")
+            self.assertEqual(sheet["J3"].value,"Подтверждено администратором")
+            self.assertEqual(sheet["F2"].value,"да")
+            self.assertEqual(sheet["G2"].value,"нет")
+
     def test_missing_check_fails_cleanly(self):
         with tempfile.TemporaryDirectory() as td:
             db=Path(td)/"test.sqlite"; con=sqlite3.connect(db); con.execute("CREATE TABLE checks(id INTEGER PRIMARY KEY,kind TEXT,label TEXT,status TEXT,created TEXT)"); con.commit(); con.close()
