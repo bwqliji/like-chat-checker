@@ -538,12 +538,14 @@ async def main():
         await state.update_data(sub_index=d.get("sub_index",0)+1,sub_list_type="source")
         await send_sub_person(q.message,state); await q.answer()
 
-    def pair_keyboard(rows, person_id, role):
+    def pair_keyboard(rows, person_id):
         buttons=[]
         for r in rows:
             mark="✅" if r["found"]=="да" else ("❌" if r["found"]=="нет" else "🟡")
-            buttons.append((f"{mark} @{r['target_account']} — изменить","subpair:"+str(r["id"])))
-        buttons.append(("🔐 Подтвердить этот аккаунт","subpairconfirm:"+str(person_id)+":"+role))
+            prefix="Источник" if r["checking_role"]=="source" else "Сбор"
+            buttons.append((f"{mark} {prefix}: @{r['target_account']} — изменить","subpair:"+str(r["id"])))
+        buttons.append(("🔐 Подтвердить аккаунт для подписок","subpairconfirm:"+str(person_id)+":source"))
+        buttons.append(("🔐 Подтвердить аккаунт для сбора","subpairconfirm:"+str(person_id)+":target"))
         return kb(buttons)
 
     @dp.callback_query(F.data=="subfinish")
@@ -581,13 +583,13 @@ async def main():
             await q.message.answer(f"OCR подписок не выполнен: {exc}. Список и скриншоты сохранены; попробуй завершить проверку ещё раз.")
             return await q.answer()
         await state.clear()
-        await q.message.answer("Распознавание завершено. Проверь каждую пару: кнопка с аккаунтом переключает «найден / не найден». Затем подтверди каждый из двух аккаунтов участника.")
+        await q.message.answer("Распознавание завершено. Кнопки переключают найдено/не найдено для каждой пары. Отдельно подтверди оба аккаунта участника.")
         with connect() as c:
-            people=c.execute("SELECT id,nick FROM sub_people WHERE check_id=? ORDER BY id",(cid,)).fetchall()
+            people=c.execute("SELECT id,nick,source_account,target_account FROM sub_people WHERE check_id=? ORDER BY id",(cid,)).fetchall()
             for person in people:
-                for role,title in (("source","Аккаунт, с которого подписывается"),("target","Аккаунт для сбора подписок")):
-                    rows=c.execute("SELECT id,target_account,found FROM sub_pair_results WHERE person_id=? AND checking_role=? ORDER BY target_account",(person["id"],role)).fetchall()
-                    await q.message.answer(f"{person['nick']} — {title}\nПроверяем Following: аккаунт должен быть подписан на аккаунты для сбора подписок остальных участников.",reply_markup=pair_keyboard(rows,person["id"],role))
+                rows=c.execute("SELECT id,target_account,checking_role,found FROM sub_pair_results WHERE person_id=? ORDER BY checking_role,target_account",(person["id"],)).fetchall()
+                await q.message.answer(f"{person['nick']}\nАккаунт для подписок: @{person['source_account']}\nАккаунт для сбора: @{person['target_account']}\nПроверь пары по двум спискам Following.",reply_markup=pair_keyboard(rows,person["id"]))
+                await asyncio.sleep(1.05)
         await q.answer()
 
     @dp.callback_query(F.data.startswith("subpair:"))
