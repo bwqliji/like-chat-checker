@@ -78,13 +78,11 @@ async def main():
     @dp.message(Flow.like_roster)
     async def like_roster(m,s):
         if not is_admin(m.from_user.id): return
-        names=[]
-        for line in (m.text or "").splitlines():
-            line=line.strip()
-            if not line: continue
-            rest=int("rest" in line.lower())
-            nick=line.replace("— rest","").replace("- rest","").replace("REST","").strip().lstrip("@")
-            if nick: names.append((nick,rest))
+        from roster import parse_like_roster
+        try:
+            names=parse_like_roster(m.text or "")
+        except ValueError as exc:
+            return await m.answer(f"Список не сохранён. Исправь ошибки и отправь его снова:\n{exc}")
         if not names: return await m.answer("Не вижу участников. Отправь никнеймы построчно.")
         label=datetime.now().strftime("Like Chat • %d.%m.%Y %H:%M")
         with connect() as c:
@@ -297,10 +295,11 @@ async def main():
     @dp.message(Flow.sub_roster)
     async def sub_roster(m,s):
         if not is_admin(m.from_user.id): return
-        rows=[]
-        for line in (m.text or "").splitlines():
-            parts=[x.strip().lstrip("@") for x in line.split("|")]
-            if len(parts)>=3 and all(parts[:3]): rows.append((parts[0],parts[1],parts[2],parts[3] if len(parts)>3 else "не указан"))
+        from roster import parse_subscription_roster
+        try:
+            rows=parse_subscription_roster(m.text or "")
+        except ValueError as exc:
+            return await m.answer(f"Список не сохранён. Исправь ошибки и отправь его снова:\n{exc}")
         if not rows: return await m.answer("Формат не распознан. Нужны строки: ник | аккаунт-источник | целевой аккаунт | открытый/закрытый")
         label=datetime.now().strftime("Subscriptions • %d.%m.%Y %H:%M")
         with connect() as c:
