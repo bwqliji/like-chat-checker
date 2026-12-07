@@ -584,13 +584,13 @@ async def main():
             return await q.answer()
         await state.clear()
         await q.message.answer("Распознавание завершено. Кнопки переключают найдено/не найдено для каждой пары. Отдельно подтверди оба аккаунта участника.")
+        await q.answer("Результаты готовы")
         with connect() as c:
             people=c.execute("SELECT id,nick,source_account,target_account FROM sub_people WHERE check_id=? ORDER BY id",(cid,)).fetchall()
             for person in people:
                 rows=c.execute("SELECT id,target_account,checking_role,found FROM sub_pair_results WHERE person_id=? ORDER BY checking_role,target_account",(person["id"],)).fetchall()
                 await q.message.answer(f"{person['nick']}\nАккаунт для подписок: @{person['source_account']}\nАккаунт для сбора: @{person['target_account']}\nПроверь пары по двум спискам Following.",reply_markup=pair_keyboard(rows,person["id"]))
                 await asyncio.sleep(1.05)
-        await q.answer()
 
     @dp.callback_query(F.data.startswith("subpair:"))
     async def subscription_pair_toggle(q):
