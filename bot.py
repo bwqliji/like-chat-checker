@@ -353,32 +353,37 @@ async def main():
         with connect() as c:
             results=c.execute("SELECT p.id,p.nick,p.target_account,r.found_following,r.found_followers,r.mutual,r.note FROM sub_people p LEFT JOIN sub_results r ON r.person_id=p.id WHERE p.check_id=? ORDER BY p.id",(cid,)).fetchall()
         for row in results:
-            await q.message.answer(f"👤 {row['nick']} → @{row['target_account']}\\nFollowing: {row['found_following'] or 'не проверено'} | Followers: {row['found_followers'] or 'не проверено'}\\nВзаимность: {row['mutual'] or 'не вычислено'}\\n{row['note'] or ''}",reply_markup=kb([("✅ Подтверждаю: есть в списке","submark:"+str(row["id"])+":yes"),("❌ Подтверждаю: нет в списке","submark:"+str(row["id"])+":no"),("🟡 Оставить непроверенным","submark:"+str(row["id"])+":unknown")]))
+            await q.message.answer(f"👤 {row['nick']} → @{row['target_account']}\\nFollowing: {row['found_following'] or 'не проверено'} | Followers: {row['found_followers'] or 'не проверено'}\\nВзаимность: {row['mutual'] or 'не вычислено'}\\n{row['note'] or ''}",reply_markup=kb([("✅ Following: найден","submark:"+str(row["id"])+":following:yes"),("❌ Following: не найден","submark:"+str(row["id"])+":following:no"),("✅ Followers: найден","submark:"+str(row["id"])+":followers:yes"),("❌ Followers: не найден","submark:"+str(row["id"])+":followers:no"),("🟡 Оставить без изменений","submark:"+str(row["id"])+":unknown:unknown")]))
         await q.answer()
 
     @dp.callback_query(F.data.startswith("submark:"))
     async def subscription_manual_mark(q):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
         try:
-            _, person_id, mark = q.data.split(":")
-            person_id=int(person_id)
-        except ValueError:
+            parts=q.data.split(":")
+            person_id=int(parts[1]); field=parts[2]; mark=parts[3]
+        except (ValueError,IndexError):
             return await q.answer("Некорректная отметка",show_alert=True)
-        values={"yes":("да","Подтверждено администратором: целевой аккаунт есть в проверенном списке"),
-                "no":("нет","Подтверждено администратором: целевого аккаунта нет в проверенном списке"),
-                "unknown":("не проверено","Оставлено без подтверждения администратором")}
-        if mark not in values: return await q.answer("Неизвестный статус",show_alert=True)
+        columns={"following":"found_following","followers":"found_followers"}
+        if field not in columns or mark not in ("yes","no","unknown"):
+            return await q.answer("Неизвестный статус",show_alert=True)
+        value={"yes":"да","no":"нет","unknown":"не проверено"}[mark]
         with connect() as c:
-            row=c.execute("SELECT id FROM sub_people WHERE id=?",(person_id,)).fetchone()
+            row=c.execute("SELECT id,source_account FROM sub_people WHERE id=?",(person_id,)).fetchone()
             if not row: return await q.answer("Участник не найден",show_alert=True)
             result=c.execute("SELECT id FROM sub_results WHERE person_id=? ORDER BY id DESC LIMIT 1",(person_id,)).fetchone()
             if result:
-                c.execute("UPDATE sub_results SET found_following=?,note=? WHERE id=?",(values[mark][0],values[mark][1],result["id"]))
+                c.execute(f"UPDATE sub_results SET {columns[field]}=?,note='Отметка исправлена администратором' WHERE id=?",(value,result["id"]))
+                vals=c.execute("SELECT found_following,found_followers FROM sub_results WHERE id=?",(result["id"],)).fetchone()
             else:
-                c.execute("INSERT INTO sub_results(person_id,account,found_following,found_followers,mutual,non_mutual,note) SELECT id,source_account,?,?,?, ?,? FROM sub_people WHERE id=?",
-                          (values[mark][0],"не проверено","не вычислено","не вычислено",values[mark][1],person_id))
+                initial=("не проверено","не проверено")
+                vals=list(initial); vals[0 if field=="following" else 1]=value
+                c.execute("INSERT INTO sub_results(person_id,account,found_following,found_followers,mutual,non_mutual,note) VALUES(?,?,?,?,?,?,?)",(person_id,row["source_account"],vals[0],vals[1],"не вычислено","не вычислено","Отметка исправлена администратором"))
+                vals=tuple(vals)
+            mutual="да" if vals[0]=="да" and vals[1]=="да" else ("нет" if vals[0]=="нет" or vals[1]=="нет" else "не вычислено")
+            c.execute("UPDATE sub_results SET mutual=?,non_mutual=?,note='Результат OCR или ручной проверки; проверь исходные скриншоты' WHERE person_id=?",(mutual,"да" if mutual=="нет" else ("нет" if mutual=="да" else "не вычислено"),person_id))
         await q.answer("Ручная отметка сохранена")
-        await q.message.answer("Сохранено: "+values[mark][1])
+        await q.message.answer(f"Сохранено: {field} = {value}; взаимность: {mutual}")
 
     # Archive and downloadable CSV index
     @dp.callback_query(F.data=="archive")
