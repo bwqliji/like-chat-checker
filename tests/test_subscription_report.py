@@ -16,6 +16,7 @@ class SubscriptionReportTests(unittest.TestCase):
             CREATE TABLE screenshots(id INTEGER PRIMARY KEY,parent_type TEXT,parent_id INTEGER,file_id TEXT,path TEXT,created TEXT);
             CREATE TABLE sub_people(id INTEGER PRIMARY KEY,check_id INTEGER,nick TEXT,source_account TEXT,target_account TEXT,target_private TEXT);
             CREATE TABLE sub_results(id INTEGER PRIMARY KEY,person_id INTEGER,account TEXT,found_following TEXT,found_followers TEXT,mutual TEXT,non_mutual TEXT,note TEXT,confirmed INTEGER DEFAULT 0);
+        CREATE TABLE sub_pair_results(id INTEGER PRIMARY KEY,person_id INTEGER,checking_role TEXT,checking_account TEXT,target_person_id INTEGER,target_account TEXT,found TEXT,confirmed INTEGER DEFAULT 0,note TEXT);
             INSERT INTO checks VALUES(1,'subs','Subscriptions week','finished','today');
             INSERT INTO sub_people VALUES(1,1,'alice','alice_src','target_user','open');
             INSERT INTO sub_results VALUES(1,1,'alice_src','да','не проверено','не вычислено','не вычислено','Подтверждено администратором',1);
