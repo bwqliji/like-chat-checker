@@ -300,7 +300,7 @@ async def main():
         p=people[idx]
         await s.update_data(sub_person_id=p["id"],sub_nick=p["nick"],sub_list_type="following",shot_count=0)
         await s.set_state(Flow.sub_photos)
-        await m.answer(f"Участник {idx+1}/{len(people)}: {p['nick']}\nИсточник подписок: @{p['source_account']}\nЦелевой аккаунт: @{p['target_account']} ({p['target_private']})\nПришли скриншоты списка подписок/подписчиков для этого участника. После загрузки нажми «Следующий участник».",reply_markup=kb([("➡️ Следующий участник","subnext"),("🏁 Завершить и сохранить","subfinish")]))
+        await m.answer(f"Участник {idx+1}/{len(people)}: {p['nick']}\nИсточник подписок: @{p['source_account']}\nЦелевой аккаунт: @{p['target_account']} ({p['target_private']})\nПришли скриншоты Following или Followers. Перед загрузкой выбери тип списка кнопкой. После загрузки нажми «Следующий участник».",reply_markup=kb([("📤 Following — на кого подписан","subtype:following"),("📥 Followers — кто подписан","subtype:followers"),("➡️ Следующий участник","subnext"),("🏁 Завершить и сохранить","subfinish")]))
     @dp.callback_query(F.data.startswith("subtype:"))
     async def sub_set_type(q,s):
         if not is_admin(q.from_user.id): return await q.answer("Нет доступа",show_alert=True)
