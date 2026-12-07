@@ -24,13 +24,10 @@ def parse_like_roster(text):
         line = raw.strip()
         if not line:
             continue
-        rest = False
         lowered = line.casefold()
-        for marker in ("— rest", "- rest", "| rest", ", rest"):
-            if lowered.endswith(marker):
-                line = line[:-len(marker)].strip()
-                rest = True
-                break
+        if any(lowered.endswith(marker) for marker in ("— rest", "- rest", "| rest", ", rest")):
+            errors.append(f"Строка {line_no}: РЕСТ не указывается в начальном списке. Периоды РЕСТА вводятся в конце недели.")
+            continue
         nick = _clean(line)
         if not nick:
             errors.append(f"Строка {line_no}: пустой ник.")
@@ -38,13 +35,12 @@ def parse_like_roster(text):
         if len(nick) > 64:
             errors.append(f"Строка {line_no}: ник длиннее 64 символов.")
             continue
-        rows.append((nick, int(rest)))
+        rows.append((nick, 0))
         line_numbers.append(line_no)
     if errors:
         raise ValueError("\n".join(errors))
     _check_unique_nicks(rows, line_numbers)
     return rows
-
 
 def parse_subscription_roster(text):
     rows, line_numbers, errors = [], [], []
