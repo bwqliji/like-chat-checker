@@ -34,6 +34,10 @@ class ReportTests(unittest.TestCase):
             self.assertTrue(data.startswith(b"PK")); self.assertGreater(len(data),1000)
             wb=load_workbook(BytesIO(data),data_only=True)
             summary=wb["Участники по дням"]
+            self.assertEqual(wb["Сводка"]["A5"].value,"Постов подтверждено администратором")
+            self.assertEqual(wb["Сводка"]["B5"].value,1)
+            self.assertEqual(wb["Сводка"]["A6"].value,"Постов ожидают подтверждения")
+            self.assertEqual(wb["Сводка"]["B6"].value,1)
             self.assertEqual(summary["C2"].value,"1 лайков / 0 пропусков")
             self.assertEqual(summary["C3"].value,"REST")
             detail=wb["Посты и доказательства"]
@@ -53,6 +57,10 @@ class ReportTests(unittest.TestCase):
             data=make_report(str(db),2,"subs")
             wb=load_workbook(BytesIO(data),data_only=True)
             sheet=wb["Подписки"]
+            self.assertEqual(wb["Сводка"]["A5"].value,"Участников подтверждено администратором")
+            self.assertEqual(wb["Сводка"]["B5"].value,1)
+            self.assertEqual(wb["Сводка"]["A6"].value,"Участников ожидают подтверждения")
+            self.assertEqual(wb["Сводка"]["B6"].value,1)
             self.assertEqual(sheet["J2"].value,"ОЖИДАЕТ ПОДТВЕРЖДЕНИЯ")
             self.assertEqual(sheet["J3"].value,"Подтверждено администратором")
             self.assertEqual(sheet["F2"].value,"да")
