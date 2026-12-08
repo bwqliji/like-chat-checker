@@ -92,7 +92,7 @@ async def main():
             return await m.answer("Доступ только администратору.")
         await state.clear()
         await state.set_state(Flow.like_roster)
-        await m.answer("❤️ LIKE CHAT — новая недельная проверка\nПришли список участников одним сообщением, по одному на строку. РЕСТ укажем в конце недели перед итоговым расчётом.", reply_markup=home())
+        await m.answer("❤️ LIKE CHAT — новая недельная проверка\nПришли скриншот списка участников или текстовый список. OCR распознает ники, затем ты проверишь и отправишь подтверждённый список. РЕСТ укажем в конце недели.", reply_markup=home())
 
     @dp.message(F.text == "🔁 Chat Subscriptions")
     async def subs_menu(m, state):
@@ -100,7 +100,7 @@ async def main():
             return await m.answer("Доступ только администратору.")
         await state.clear()
         await state.set_state(Flow.sub_roster)
-        await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли участников построчно в формате:\nник | аккаунт, с которого подписывается | аккаунт для сбора подписок\nПример: Лика | @lika_main | @lika_follow\nУ каждого участника будут проверяться оба аккаунта. Для каждого загружается именно Following (Подписки).", reply_markup=home())
+        await m.answer("🔁 CHAT SUBSCRIPTIONS — новая проверка\nПришли скриншот таблицы, где в каждой строке видны ник, аккаунт для подписок и аккаунт для сбора подписок, либо текстом: ник | аккаунт для подписок | аккаунт для сбора подписок. OCR покажет результат для подтверждения.", reply_markup=home())
 
     @dp.message(F.text == "🙈 Скрыть меню")
     async def hide_menu(m, state):
@@ -180,9 +180,25 @@ async def main():
     @dp.message(Flow.like_roster)
     async def like_roster(m, state):
         if not is_admin(m.from_user.id): return
+        roster_text=m.text or ""
+        if m.photo or (m.document and (m.document.mime_type or "").startswith("image/")):
+            file=m.photo[-1] if m.photo else m.document
+            temp=FILES/f"roster_like_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.jpg"
+            try:
+                await bot.download(file,destination=temp)
+                from roster_ocr import read_like_roster_image
+                detected,_=await asyncio.to_thread(read_like_roster_image,str(temp))
+                preview="\\n".join(detected)
+                await m.answer("📸 OCR распознал ники:\\n"+"\\n".join(f"• {n}" for n in detected)+"\\n\\nПроверь и отправь подтверждённый или исправленный список текстом — после этого начнётся проверка.")
+                await state.update_data(ocr_roster_preview=preview)
+                return
+            except Exception as exc:
+                return await m.answer(f"OCR не смог распознать список: {exc}. Попробуй более чёткий скриншот или отправь ники текстом.")
+            finally:
+                temp.unlink(missing_ok=True)
         from roster import parse_like_roster
         try:
-            names=parse_like_roster(m.text or "")
+            names=parse_like_roster(roster_text)
         except ValueError as exc:
             return await m.answer(f"Список не сохранён. Исправь ошибки и отправь его снова:\n{exc}")
         if not names: return await m.answer("Не вижу участников. Отправь никнеймы построчно.")
@@ -475,8 +491,24 @@ async def main():
     @dp.message(Flow.sub_roster)
     async def sub_roster(m, state):
         if not is_admin(m.from_user.id): return
+        roster_text=m.text or ""
+        if m.photo or (m.document and (m.document.mime_type or "").startswith("image/")):
+            file=m.photo[-1] if m.photo else m.document
+            temp=FILES/f"roster_subs_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.jpg"
+            try:
+                await bot.download(file,destination=temp)
+                from roster_ocr import read_subscription_roster_image
+                rows,_=await asyncio.to_thread(read_subscription_roster_image,str(temp))
+                preview="\\n".join(" | ".join(row[:3]) for row in rows)
+                await m.answer("📸 OCR распознал строки участников:\\n"+"\\n".join(f"• {' | '.join(row[:3])}" for row in rows)+"\\n\\nПроверь и отправь подтверждённый или исправленный список текстом, чтобы начать проверку.")
+                await state.update_data(ocr_sub_roster_preview=preview)
+                return
+            except Exception as exc:
+                return await m.answer(f"OCR не смог распознать таблицу: {exc}. Нужны три значения в каждой строке или отправь список текстом.")
+            finally:
+                temp.unlink(missing_ok=True)
         from roster import parse_subscription_roster
-        try: rows=parse_subscription_roster(m.text or "")
+        try: rows=parse_subscription_roster(roster_text)
         except ValueError as exc: return await m.answer(f"Список не сохранён. Исправь ошибки и отправь его снова:\n{exc}")
         if not rows: return await m.answer("Формат не распознан. Нужны строки: ник | аккаунт для подписок | аккаунт для сбора подписок")
         label=datetime.now().strftime("Subscriptions • %d.%m.%Y %H:%M")
